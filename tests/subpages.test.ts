@@ -114,26 +114,25 @@ test('every card offers a sub-page button only when the option is set', (t) => {
 	view.onClose();
 });
 
-test('dragging a parent moves its group and updates every member', async (t) => {
+test('dragging a parent moves only the parent, its sub-pages stay put', async (t) => {
 	const { view, body, cards, writes } = buildBoard(t);
 	const parentCard = body('Todo').querySelector<HTMLElement>('[data-entry-path="A.md"]')!;
 	const from = body('Todo');
 	const to = body('Done');
-	view._beginGroupDrag(parentCard);
-	assert.equal(from.querySelectorAll('.obk-card--group-hidden').length, 2, 'children are hidden during the drag');
+	assert.equal(from.querySelectorAll('.obk-card--group-hidden').length, 0);
 	to.appendChild(parentCard);
 	const evt = { item: parentCard, from, to, oldIndex: 1, newIndex: 0 };
-	const groupPaths = view._finishGroupDrag(evt);
-	assert.deepEqual(groupPaths, ['B.md', 'C.md']);
-	await view.handleCardDrop(evt, groupPaths);
+	await view.handleCardDrop(evt);
 	assert.deepEqual(
-		cards('Done').map(([path]) => path),
-		['A.md', 'D.md', 'B.md', 'C.md'],
-		'D, already in Done, now nests under A ahead of the cards that arrived with it',
+		writes.map((w) => w.path),
+		['A.md'],
 	);
-	assert.deepEqual(cards('Todo'), [['E.md', null]]);
-	assert.deepEqual(writes.map((w) => w.path).sort(), ['A.md', 'B.md', 'C.md']);
-	assert.ok(writes.every((w) => w.fm.status === 'Done'));
+	assert.equal(writes[0].fm.status, 'Done');
+	assert.ok(!('kanban-override' in writes[0].fm), 'no override while automatic status is off');
+	assert.deepEqual(
+		cards('Todo').map(([path]) => path),
+		['E.md', 'B.md', 'C.md'],
+	);
 	view.onClose();
 });
 
@@ -142,10 +141,10 @@ test('a child dropped outside its group snaps back, among siblings it reorders',
 	const todo = body('Todo');
 	const child = todo.querySelector<HTMLElement>('[data-entry-path="C.md"]')!;
 	// Dropped above its own parent: it must return under B.
-	view._beginGroupDrag(child);
 	todo.insertBefore(child, todo.firstElementChild);
+	view._normalizeSubpageDom(todo);
 	const evt = { item: child, from: todo, to: todo, oldIndex: 3, newIndex: 0 };
-	view._finishGroupDrag(evt);
+	await view.handleCardDrop(evt);
 	assert.deepEqual(
 		cards('Todo').map(([path]) => path),
 		['E.md', 'A.md', 'B.md', 'C.md'],

@@ -31,6 +31,14 @@ function isListLike(value: unknown): value is ListLike {
 	);
 }
 
+function linkTarget(raw: string): string | null {
+	const text = raw.trim();
+	if (!text) return null;
+	const link = text.match(WIKILINK_RE);
+	const target = (link ? link[1].split('|')[0] : text).replace(/[#^].*$/, '').trim();
+	return target || null;
+}
+
 /**
  * Link text of the parent stored in a property value, or null when empty.
  * Only the first item of a list counts. `[[Note|alias]]`/`[[Note#Heading]]`
@@ -39,11 +47,19 @@ function isListLike(value: unknown): value is ListLike {
 export function parseParentLinkText(value: { toString(): string } | null | undefined): string | null {
 	if (!value) return null;
 	const raw = isListLike(value) ? (value.length() > 0 ? value.get(0).toString() : '') : value.toString();
-	const text = raw.trim();
-	if (!text) return null;
-	const link = text.match(WIKILINK_RE);
-	const target = (link ? link[1].split('|')[0] : text).replace(/[#^].*$/, '').trim();
-	return target || null;
+	return linkTarget(raw);
+}
+
+/** Link texts of every item stored in a property value, empty items dropped. */
+export function parseLinkTexts(value: { toString(): string } | null | undefined): string[] {
+	if (!value) return [];
+	const raws: string[] = [];
+	if (isListLike(value)) {
+		for (let index = 0; index < value.length(); index++) raws.push(value.get(index).toString());
+	} else {
+		raws.push(value.toString());
+	}
+	return raws.map(linkTarget).filter((target): target is string => target !== null);
 }
 
 /**

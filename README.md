@@ -100,6 +100,7 @@ Projet = Alpha -> green
 Statut != Done -> #ff8800
 Échéance < 2026-12-01 -> var(--color-red)
 Notes empty -> gray
+Échéance !empty -> blue
 ```
 
 - Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `empty`, `!empty`.
@@ -120,16 +121,54 @@ to turn the feature off.
   between cards in the same column and swimlane; a child whose parent is elsewhere stays
   a normal card with a **↳ Parent** pill that opens the parent.
 - Siblings keep their manual order or follow the Base sort.
-- Dragging a parent moves its whole group; dropping it in another column or swimlane
-  updates the group property of every card in the group. A child dragged inside its
-  group reorders among its siblings, and one dropped elsewhere in the column snaps back
-  under its parent. Dragging a child to another column changes only that card; its parent
-  link is never rewritten.
+- Dragging a parent moves only that card; its children stay where they are, so a parent
+  and its children can sit in different columns. A child dragged inside its column
+  reorders among its siblings, and one dropped elsewhere in the column snaps back
+  under its parent. A card's parent link is never rewritten by a drag.
 - Hover a card (always visible on touch devices) and select **+** to add a sub-page.
   It is created in the **Add card to column folder** folder, or next to the parent when
   that is not set, with the parent link and the parent's column and swimlane. Other
   properties of the parent are copied according to **Copy from parent**
   (see [New card properties](#new-card-properties)).
+
+### Automatic status
+
+Turn on **Automatic status** to let the plugin write the status of some cards for you.
+The status is the view's **Group by** property and must be a note property. Set the
+four terms in **To do status**, **In progress status**, **Waiting status** and
+**Done status** to match your column names; comparisons ignore case.
+
+**Parents follow their sub-pages.** A card with sub-pages (see [Sub-pages](#sub-pages))
+takes its status from its direct children, evaluated from the deepest level upward:
+
+1. All children to do → to do.
+2. All children done → done.
+3. Only waiting or done children, at least one waiting → waiting.
+4. Anything else, including an unknown or empty status → in progress.
+
+**Dependencies.** Select a link property in **Dependency property**, holding one or
+several links such as `[[Other page]]`. The card is set to waiting while any linked
+page is not done, and goes back to the to-do status once every linked page is done.
+Links that do not resolve to a note are ignored. A card that is both blocked and a
+parent stays waiting until it is unblocked, then follows its children again.
+
+**Manual override.** Dragging a card that has sub-pages or waits for a page to another
+column stops the automatic rules for that card. The plugin records this in the
+**Override property** (`kanban-override` by default) in the note, and the card shows a
+reset button. Select it to apply the automatic status again, or select **Reset
+automatic status** above the board to clear every override in the view after a second
+selection to confirm. An overridden card keeps its status and counts with it for its own
+parent.
+
+Notes:
+
+- The plugin writes to your notes' properties, and only when the computed status differs
+  from the current one.
+- Statuses are updated while the view is open. A status that changed while it was
+  closed is corrected the next time you open it.
+- Only cards shown in the view are rewritten, and only sub-pages shown in the view count
+  towards their parent. A linked page filtered out of the view is read from its
+  properties.
 
 ### New card properties
 

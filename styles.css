@@ -511,10 +511,6 @@
 	pointer-events: none;
 }
 
-.obk-card--group-hidden {
-	display: none;
-}
-
 .obk-card-parent-pill {
 	display: inline-block;
 	max-width: 100%;
@@ -772,4 +768,34 @@
 .obk-column--collapsed .obk-column-add-btn,
 .obk-column--collapsed .obk-column-remove-btn {
 	display: none;
+}
+
+.obk-card-override-reset {
+	position: absolute;
+	top: 6px;
+	right: 32px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	border-radius: 4px;
+	color: var(--text-accent);
+	cursor: pointer;
+}
+
+.obk-card-override-reset svg {
+	width: 14px;
+	height: 14px;
+}
+
+.obk-card-override-reset:hover,
+.obk-card-override-reset:focus-visible {
+	background: var(--background-modifier-hover);
+}
+
+.obk-override-bar {
+	display: flex;
+	justify-content: flex-end;
+	padding-bottom: 8px;
 }

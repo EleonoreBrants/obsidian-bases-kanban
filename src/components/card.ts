@@ -10,8 +10,14 @@ export interface SubpageRenderCtx {
 	info: Map<string, SubpageInfo>;
 }
 
+export interface AutoStatusRenderCtx {
+	enabled: boolean;
+	isOverridden: (path: string) => boolean;
+}
+
 export interface CardRenderCtx {
 	subpages: SubpageRenderCtx;
+	autoStatus?: AutoStatusRenderCtx;
 	colorRules: ColorRule[];
 	app: App;
 	component: Component;
@@ -30,6 +36,7 @@ export interface CardCallbacks {
 	onSetActiveCard: (path: string | null) => void;
 	onOpenInBackgroundTab: (file: TFile) => void;
 	onAddChild: (cardEl: HTMLElement, file: TFile) => void;
+	onResetOverride?: (file: TFile) => void;
 }
 
 export function applyCardDepth(cardEl: HTMLElement, info: SubpageInfo | undefined): void {
@@ -62,7 +69,12 @@ export function computeCardFingerprint(entry: BasesEntry, ctx: CardRenderCtx): s
 	}
 	parts.push(getCardBannerColor(entry, ctx) ?? '');
 	if (ctx.subpages.enabled) parts.push(ctx.subpages.info.get(entry.file.path)?.orphanParentPath ?? '');
+	if (isOverridden(entry, ctx)) parts.push('override');
 	return parts.join('\x00');
+}
+
+function isOverridden(entry: BasesEntry, ctx: CardRenderCtx): boolean {
+	return ctx.autoStatus?.enabled === true && ctx.autoStatus.isOverridden(entry.file.path);
 }
 
 export function getCardBannerColor(entry: BasesEntry, ctx: CardRenderCtx): string | null {
@@ -168,6 +180,25 @@ export function createCard(entry: BasesEntry, ctx: CardRenderCtx, cb: CardCallba
 			if (e.key === 'Enter' || e.key === ' ') addChild(e);
 		});
 		addBtn.addEventListener('auxclick', (e) => e.stopPropagation());
+	}
+
+	if (isOverridden(entry, ctx)) {
+		const resetBtn = cardEl.createDiv({ cls: CSS_CLASSES.CARD_OVERRIDE_RESET });
+		resetBtn.setAttribute('role', 'button');
+		resetBtn.setAttribute('tabindex', '0');
+		resetBtn.setAttribute('aria-label', 'Reset automatic status');
+		resetBtn.setAttribute('title', 'Reset automatic status');
+		setIcon(resetBtn, 'rotate-ccw');
+		const reset = (e: Event) => {
+			e.stopPropagation();
+			e.preventDefault();
+			cb.onResetOverride?.(entry.file);
+		};
+		resetBtn.addEventListener('click', reset);
+		resetBtn.addEventListener('keydown', (e) => {
+			if (e.key === 'Enter' || e.key === ' ') reset(e);
+		});
+		resetBtn.addEventListener('auxclick', (e) => e.stopPropagation());
 	}
 
 	for (const propertyId of ctx.order) {

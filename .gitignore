@@ -4,3 +4,17 @@ node_modules/
 dist/
 .obsidian-cache/
 e2e-results/
+
+# Sandbox mount points and local tooling (not part of the project)
+.bash_profile
+.bashrc
+.gitconfig
+.gitmodules
+.idea
+.mcp.json
+.profile
+.ripgreprc
+.vscode
+.zprofile
+.zshrc
+.claude/

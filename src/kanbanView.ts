@@ -11,6 +11,14 @@ import { QuickAddModal } from './quickAddModal.ts';
 import { resolveNewCardRules, resolveParentProperties } from './components/newCardRules.ts';
 import { arrangeSubpages, parseParentLinkText, type SubpageInfo } from './utils/subpages.ts';
 import {
+	AutoStatusController,
+	DEFAULT_OVERRIDE_PROPERTY,
+	DISABLED_AUTO_STATUS,
+	readAutoStatusSettings,
+	type AutoStatusSettings,
+} from './autoStatusController.ts';
+import { DEFAULT_STATUS_TERMS } from './utils/parentStatus.ts';
+import {
 	createAddButton as createAddButtonEl,
 	createQuickAddCard as createQuickAddCardEl,
 	closeNativeNewItemPopover as closeNativeNewItemPopoverEl,
@@ -121,8 +129,10 @@ export class KanbanView extends BasesView {
 	// path -> parent note path, for every entry whose parent link resolves to a note.
 	private _parentOf: Map<string, string> = new Map();
 	private _subpageInfo: Map<string, SubpageInfo> = new Map();
-	// Cards hidden while their parent is dragged; they follow it on drop.
-	private _dragGroup: { item: HTMLElement; members: HTMLElement[] } | null = null;
+	private _autoStatus = new AutoStatusController();
+	private _autoSettings: AutoStatusSettings = DISABLED_AUTO_STATUS;
+	private _lastAutoKey = '';
+	private _resetConfirmTimer: number | null = null;
 	private _columnSortables: Map<string, Sortable> = new Map();
 	private _entryMap: Map<string, BasesEntry> = new Map();
 	private swimlaneSortable: Sortable | null = null;
@@ -261,6 +271,7 @@ export class KanbanView extends BasesView {
 		const subpageProperty = this.config.getAsPropertyId('subpageParentProperty');
 		// Hierarchy only works on a property of the note, which is also what "+" writes.
 		this._subpageParentPropertyId = subpageProperty && !subpageProperty.startsWith('file.') ? subpageProperty : null;
+		this._autoSettings = readAutoStatusSettings(this.config, this.groupByPropertyId);
 	}
 
 	private triggerHoverPreview(linktext: string, sourcePath: string, event: MouseEvent, targetEl: HTMLElement): void {
@@ -455,6 +466,7 @@ export class KanbanView extends BasesView {
 			// Build path→entry lookup map for O(1) access in handleCardDrop
 			this._entryMap = new Map(entries.map((e: BasesEntry) => [e.file.path, e]));
 			this._refreshSubpageParents(entries);
+			this._autoStatus.refresh(this.app, entries, this._parentOf, this._autoSettings);
 
 			// Group entries — 2D when swimlanes are active, 1D otherwise. The
 			// column-axis preference logic (order, colors, new-value detection)
@@ -577,11 +589,16 @@ export class KanbanView extends BasesView {
 			const subpageIndent = Number.isFinite(rawIndent) && rawIndent > 0 ? rawIndent : 16;
 			this.containerEl.style.setProperty('--obk-subpage-indent', `${subpageIndent}px`);
 
+			const autoKey = JSON.stringify([this._autoSettings.enabled, this._autoSettings.overrideName]);
+			const autoChanged = autoKey !== this._lastAutoKey;
+			this._lastAutoKey = autoKey;
+
 			const subpagePropertyChanged = this._subpageParentPropertyId !== this._lastSubpageParentPropertyId;
 			this._lastSubpageParentPropertyId = this._subpageParentPropertyId;
 
 			const existingBoard = this.containerEl.querySelector<HTMLElement>(`.${CSS_CLASSES.BOARD}`);
 			const optionsChanged =
+				autoChanged ||
 				subpagePropertyChanged ||
 				colorRulesChanged ||
 				orderChanged ||
@@ -620,6 +637,8 @@ export class KanbanView extends BasesView {
 				this.patchBoard(orderedValues, lanes, hasSwimlanes);
 			}
 			this.reapplyActiveCard();
+			this._syncOverrideBar();
+			this._autoStatus.flush(this.app, entries, this._autoSettings, this._dragging || this._pendingMoves.size > 0);
 		} catch (error) {
 			console.error('KanbanView error:', error);
 		}
@@ -1221,45 +1240,56 @@ export class KanbanView extends BasesView {
 		}
 	}
 
-	/** Hide the cards nested under `item` so the whole group can be dragged as one. */
-	private _beginGroupDrag(item: HTMLElement): void {
-		this._dragGroup = null;
-		if (!this._subpageParentPropertyId) return;
-		const depth = Number(item.getAttribute(DATA_ATTRIBUTES.SUBPAGE_DEPTH) ?? 0);
-		const members: HTMLElement[] = [];
-		let next = item.nextElementSibling;
-		while (next?.instanceOf(HTMLElement) && next.classList.contains(CSS_CLASSES.CARD)) {
-			if (Number(next.getAttribute(DATA_ATTRIBUTES.SUBPAGE_DEPTH) ?? 0) <= depth) break;
-			members.push(next);
-			next = next.nextElementSibling;
+	/** Remove the manual override from `paths` so their automatic status applies again. */
+	private async _resetOverrides(paths: readonly string[]): Promise<void> {
+		const entries = this.data?.data ?? [];
+		try {
+			await this._autoStatus.reset(this.app, entries, this._autoSettings, paths);
+		} catch (error) {
+			console.error('KanbanView: could not reset the automatic status', error);
+			new Notice('Could not reset the automatic status.');
 		}
-		members.forEach((member) => member.classList.add(CSS_CLASSES.CARD_GROUP_HIDDEN));
-		this._dragGroup = { item, members };
 	}
 
-	/**
-	 * Put the hidden group back right after the dropped card, then re-sort both
-	 * affected columns so a card dropped inside or away from a group snaps into place.
-	 * Returns the paths of the cards that travelled with the dropped card.
-	 */
-	private _finishGroupDrag(evt: Sortable.SortableEvent): string[] {
-		const group = this._dragGroup;
-		this._dragGroup = null;
-		if (!group || group.item !== evt.item) return [];
-		let anchor: HTMLElement = group.item;
-		const ownsTarget = this.ownsCardContainer(evt.to);
-		for (const member of group.members) {
-			member.classList.remove(CSS_CLASSES.CARD_GROUP_HIDDEN);
-			if (!ownsTarget) continue;
-			anchor.after(member);
-			anchor = member;
+	/** Show the "reset all" button above the board while at least one card is overridden. */
+	private _syncOverrideBar(): void {
+		const count = this._autoSettings.enabled ? this._autoStatus.overriddenPaths().length : 0;
+		let bar = this.containerEl.querySelector<HTMLElement>(`.${CSS_CLASSES.OVERRIDE_BAR}`);
+		if (count === 0) {
+			bar?.remove();
+			return;
 		}
-		if (!ownsTarget) return [];
-		this._normalizeSubpageDom(evt.to);
-		if (evt.from !== evt.to) this._normalizeSubpageDom(evt.from);
-		return group.members
-			.map((member) => member.getAttribute(DATA_ATTRIBUTES.ENTRY_PATH))
-			.filter((path): path is string => path !== null);
+		if (!bar) {
+			bar = createDiv({ cls: CSS_CLASSES.OVERRIDE_BAR });
+			this.containerEl.prepend(bar);
+		}
+		const label = `Reset automatic status (${count})`;
+		let button = bar.querySelector<HTMLElement>('button');
+		if (!button) {
+			button = bar.createEl('button', { text: label });
+			button.addEventListener('click', () => this._confirmResetAll());
+		} else if (button.getAttribute('data-confirming') !== 'true') {
+			button.textContent = label;
+		}
+	}
+
+	/** First click asks for confirmation on the button itself; a second click within 4 s resets every override. */
+	private _confirmResetAll(): void {
+		const button = this.containerEl.querySelector<HTMLElement>(`.${CSS_CLASSES.OVERRIDE_BAR} button`);
+		if (!button) return;
+		if (button.getAttribute('data-confirming') !== 'true') {
+			button.setAttribute('data-confirming', 'true');
+			button.textContent = 'Select again to confirm';
+			this._resetConfirmTimer = window.setTimeout(() => {
+				button.removeAttribute('data-confirming');
+				this._syncOverrideBar();
+			}, 4000);
+			return;
+		}
+		if (this._resetConfirmTimer !== null) window.clearTimeout(this._resetConfirmTimer);
+		this._resetConfirmTimer = null;
+		button.removeAttribute('data-confirming');
+		void this._resetOverrides(this._autoStatus.overriddenPaths());
 	}
 
 	private _addSubpage(cardEl: HTMLElement, parentFile: TFile): void {
@@ -1308,6 +1338,10 @@ export class KanbanView extends BasesView {
 		return {
 			colorRules: this._colorRules,
 			subpages: { enabled: this._subpageParentPropertyId !== null, info: this._subpageInfo },
+			autoStatus: {
+				enabled: this._autoSettings.enabled,
+				isOverridden: (path) => this._autoStatus.isOverridden(path),
+			},
 			app: this.app,
 			component: this,
 			groupByPropertyId: this.groupByPropertyId,
@@ -1327,6 +1361,7 @@ export class KanbanView extends BasesView {
 			onSetActiveCard: (path) => this.setActiveCard(path),
 			onOpenInBackgroundTab: (file) => this.openInBackgroundTab(file),
 			onAddChild: (cardEl, file) => this._addSubpage(cardEl, file),
+			onResetOverride: (file) => void this._resetOverrides([file.path]),
 		};
 	}
 
@@ -1536,20 +1571,22 @@ export class KanbanView extends BasesView {
 				this._dragging = true;
 				if (evt.item.instanceOf(HTMLElement)) {
 					evt.item.classList.remove(CSS_CLASSES.CARD_HOVER);
-					this._beginGroupDrag(evt.item);
 				}
 			},
 			onEnd: (evt: Sortable.SortableEvent) => {
 				this._dragging = false;
 				this.setActiveCard(null);
-				const groupPaths = this._finishGroupDrag(evt);
-				void this.handleCardDrop(evt, groupPaths);
+				if (this._subpageParentPropertyId && this.ownsCardContainer(evt.to)) {
+					this._normalizeSubpageDom(evt.to);
+					if (evt.from !== evt.to) this._normalizeSubpageDom(evt.from);
+				}
+				void this.handleCardDrop(evt);
 			},
 		});
 		this._columnSortables.set(value, sortable);
 	}
 
-	private async handleCardDrop(evt: Sortable.SortableEvent, groupPaths: string[] = []): Promise<void> {
+	private async handleCardDrop(evt: Sortable.SortableEvent): Promise<void> {
 		if (!evt.item.instanceOf(HTMLElement)) {
 			console.warn('Card element is not an HTMLElement:', evt.item);
 			return;
@@ -1644,11 +1681,9 @@ export class KanbanView extends BasesView {
 			// behind its writes too, so the chain of cells it can still report
 			// grows with each drop.
 			if (oldKey !== newKey) {
-				for (const path of [entryPath, ...groupPaths]) {
-					const prior = this._pendingMoves.get(path);
-					const intermediateKeys = prior ? [...new Set([...prior.intermediateKeys, prior.toKey, oldKey])] : [oldKey];
-					this._pendingMoves.set(path, { intermediateKeys, toKey: newKey });
-				}
+				const prior = this._pendingMoves.get(entryPath);
+				const intermediateKeys = prior ? [...new Set([...prior.intermediateKeys, prior.toKey, oldKey])] : [oldKey];
+				this._pendingMoves.set(entryPath, { intermediateKeys, toKey: newKey });
 			}
 			this._persistPrefs();
 		}
@@ -1674,31 +1709,32 @@ export class KanbanView extends BasesView {
 			const swimlanePropertyName = swimlaneCrossed ? parsePropertyId(swimlanePropertyId).name : null;
 			const swimlaneValueToSet = swimlaneCrossed && newLaneValue !== UNCATEGORIZED_LABEL ? newLaneValue : '';
 
-			await Promise.all(
-				[entry, ...groupPaths.map((path) => this._entryMap.get(path))]
-					.filter((moved): moved is BasesEntry => moved !== undefined)
-					.map((moved) =>
-						this.app.fileManager.processFrontMatter(moved.file, (frontmatter: Record<string, unknown>) => {
-							if (columnValueToSet === '') {
-								delete frontmatter[columnPropertyName];
-							} else {
-								frontmatter[columnPropertyName] = columnValueToSet;
-							}
-							if (swimlanePropertyName) {
-								if (swimlaneValueToSet === '') {
-									delete frontmatter[swimlanePropertyName];
-								} else {
-									frontmatter[swimlanePropertyName] = swimlaneValueToSet;
-								}
-							}
-						}),
-					),
-			);
+			// A governed card (it has sub-pages or waits for a page) that leaves its
+			// column by hand stops following the automatic rules until it is reset.
+			const overrideName =
+				this._autoSettings.enabled && this._autoStatus.isGoverned(entryPath) && oldColumnValue !== newColumnValue
+					? this._autoSettings.overrideName
+					: null;
+			await this.app.fileManager.processFrontMatter(entry.file, (frontmatter: Record<string, unknown>) => {
+				if (columnValueToSet === '') {
+					delete frontmatter[columnPropertyName];
+				} else {
+					frontmatter[columnPropertyName] = columnValueToSet;
+				}
+				if (swimlanePropertyName) {
+					if (swimlaneValueToSet === '') {
+						delete frontmatter[swimlanePropertyName];
+					} else {
+						frontmatter[swimlanePropertyName] = swimlaneValueToSet;
+					}
+				}
+				if (overrideName) frontmatter[overrideName] = true;
+			});
 		} catch (error) {
 			console.error('Error updating entry property:', error);
 			// The write failed, so the card never moved; drop the pending move
 			// so the render below reconciles the saved order back immediately.
-			for (const path of [entryPath, ...groupPaths]) this._pendingMoves.delete(path);
+			this._pendingMoves.delete(entryPath);
 			this.render();
 		}
 	}
@@ -1923,6 +1959,8 @@ export class KanbanView extends BasesView {
 
 	onClose(): void {
 		this._debouncedRender.cancel();
+		if (this._resetConfirmTimer !== null) window.clearTimeout(this._resetConfirmTimer);
+		this._resetConfirmTimer = null;
 		this.columnRemovalModal?.close();
 		this.destroySortables();
 		this.activeColorPicker?.remove();
@@ -2050,6 +2088,49 @@ export class KanbanView extends BasesView {
 				type: 'multitext',
 				key: 'defaultProperties',
 				default: [],
+			},
+			{
+				displayName: 'Automatic status',
+				type: 'toggle',
+				key: 'autoStatus',
+				default: false,
+			},
+			{
+				displayName: 'Dependency property',
+				type: 'property',
+				key: 'dependencyProperty',
+				filter: (prop: string) => !prop.startsWith('file.'),
+				placeholder: 'Optional: links to the pages it waits for',
+			},
+			{
+				displayName: 'Override property',
+				type: 'text',
+				key: 'overrideProperty',
+				default: DEFAULT_OVERRIDE_PROPERTY,
+			},
+			{
+				displayName: 'To do status',
+				type: 'text',
+				key: 'statusTodo',
+				default: DEFAULT_STATUS_TERMS.todo,
+			},
+			{
+				displayName: 'In progress status',
+				type: 'text',
+				key: 'statusInProgress',
+				default: DEFAULT_STATUS_TERMS.inProgress,
+			},
+			{
+				displayName: 'Waiting status',
+				type: 'text',
+				key: 'statusWaiting',
+				default: DEFAULT_STATUS_TERMS.waiting,
+			},
+			{
+				displayName: 'Done status',
+				type: 'text',
+				key: 'statusDone',
+				default: DEFAULT_STATUS_TERMS.done,
 			},
 			{
 				displayName: 'Color rules',
