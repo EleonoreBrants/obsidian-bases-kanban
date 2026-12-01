@@ -3,8 +3,10 @@ import { computeParentStatus, sameStatus, type StatusTerms } from './parentStatu
 export interface AutoStatusInput {
 	/** Notes shown in the view; only these can be rewritten. */
 	paths: readonly string[];
-	/** Child path -> parent path. */
+	/** Child path -> parent path, for the notes shown in the view. */
 	parentOf: ReadonlyMap<string, string>;
+	/** Child path -> parent path for notes hidden by the view's filters. They count for their parent but are never written. */
+	hiddenParentOf?: ReadonlyMap<string, string>;
 	/** Page path -> pages it waits for. */
 	dependsOn: ReadonlyMap<string, readonly string[]>;
 	/** Current status of any note, in the view or not. */
@@ -28,19 +30,24 @@ export interface AutoStatusResult {
  * say. Otherwise a note with sub-pages takes the status derived from them. A
  * waiting note whose pages are all done goes back to the to-do status.
  * Overridden notes keep their status, and count with it for their own parent.
+ * Children hidden by the view's filters still count for their parent.
  * Cycles are broken where they close, so they can never block a note forever.
  */
 export function computeAutoStatuses(input: AutoStatusInput): AutoStatusResult {
 	const { paths, parentOf, dependsOn, getStatus, overridden, terms } = input;
+	const hiddenParentOf = input.hiddenParentOf ?? new Map<string, string>();
 	const inView = new Set(paths);
 	const children = new Map<string, string[]>();
-	for (const path of paths) {
-		const parent = parentOf.get(path);
-		if (!parent || parent === path || !inView.has(parent)) continue;
+	const addChild = (path: string, parent: string | undefined): void => {
+		if (!parent || parent === path || !inView.has(parent)) return;
 		const siblings = children.get(parent) ?? [];
 		siblings.push(path);
 		children.set(parent, siblings);
-	}
+	};
+	for (const path of paths) addChild(path, parentOf.get(path));
+	hiddenParentOf.forEach((parent, path) => {
+		if (!inView.has(path)) addChild(path, parent);
+	});
 
 	const memo = new Map<string, string>();
 	const visiting = new Set<string>();

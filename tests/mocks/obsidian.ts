@@ -101,6 +101,9 @@ export abstract class BasesView {
 		set?(key: string, value: unknown): void;
 	};
 	createFileForViewCalls: Array<{ baseFileName: string; frontmatter: Record<string, unknown> }> = [];
+	registerEvent(eventRef: unknown): unknown {
+		return eventRef;
+	}
 
 	constructor(controller: QueryController) {
 		this.app = controller.app;

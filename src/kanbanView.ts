@@ -132,6 +132,7 @@ export class KanbanView extends BasesView {
 	private _autoStatus = new AutoStatusController();
 	private _autoSettings: AutoStatusSettings = DISABLED_AUTO_STATUS;
 	private _lastAutoKey = '';
+	private _hiddenChildWatcher = false;
 	private _resetConfirmTimer: number | null = null;
 	private _columnSortables: Map<string, Sortable> = new Map();
 	private _entryMap: Map<string, BasesEntry> = new Map();
@@ -466,7 +467,14 @@ export class KanbanView extends BasesView {
 			// Build path→entry lookup map for O(1) access in handleCardDrop
 			this._entryMap = new Map(entries.map((e: BasesEntry) => [e.file.path, e]));
 			this._refreshSubpageParents(entries);
-			this._autoStatus.refresh(this.app, entries, this._parentOf, this._autoSettings);
+			this._autoStatus.refresh(
+				this.app,
+				entries,
+				this._parentOf,
+				this._autoSettings,
+				this._subpageParentPropertyId ? parsePropertyId(this._subpageParentPropertyId).name : null,
+			);
+			this._watchHiddenChildren();
 
 			// Group entries — 2D when swimlanes are active, 1D otherwise. The
 			// column-axis preference logic (order, colors, new-value detection)
@@ -1238,6 +1246,17 @@ export class KanbanView extends BasesView {
 			next = card.nextElementSibling;
 			applyCardDepth(card, info.get(path));
 		}
+	}
+
+	/** A hidden sub-page never reaches the view, so its changes are picked up from the metadata cache. */
+	private _watchHiddenChildren(): void {
+		if (this._hiddenChildWatcher || typeof this.app?.metadataCache?.on !== 'function') return;
+		this._hiddenChildWatcher = true;
+		this.registerEvent(
+			this.app.metadataCache.on('changed', (file) => {
+				if (this._autoSettings.enabled && this._autoStatus.isHiddenChild(file.path)) this._debouncedRender();
+			}),
+		);
 	}
 
 	/** Remove the manual override from `paths` so their automatic status applies again. */

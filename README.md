@@ -166,9 +166,10 @@ Notes:
   from the current one.
 - Statuses are updated while the view is open. A status that changed while it was
   closed is corrected the next time you open it.
-- Only cards shown in the view are rewritten, and only sub-pages shown in the view count
-  towards their parent. A linked page filtered out of the view is read from its
-  properties.
+- Only cards shown in the view are rewritten. Sub-pages hidden by the view's filters (for
+  example done pages) still count towards their parent: they are read from the notes'
+  properties and are never modified. A link must be a wiki link for a hidden sub-page to
+  be found. A linked page filtered out of the view is read from its properties too.
 
 ### New card properties
 

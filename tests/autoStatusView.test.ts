@@ -266,3 +266,114 @@ test('custom status terms are used for the computed status', (t) => {
 	assert.equal(statusOf(writes, 'A.md'), 'Terminé');
 	view.onClose();
 });
+
+interface HiddenSpec {
+	name: string;
+	status: string;
+	parent: string;
+}
+
+/** A board whose filter hides some sub-pages: they are in the vault but absent from the view. */
+function buildFilteredBoard(t: { mock: { method: (...args: any[]) => any } }, shown: Spec[], hidden: HiddenSpec[]) {
+	const entries = shown.map((spec) =>
+		createMockBasesEntry(createMockTFile(`${spec.name}.md`), {
+			[status]: spec.status,
+			...(spec.parent ? { [parent]: `[[${spec.parent}]]` } : {}),
+		}),
+	);
+	const app = createMockApp({}, Object.fromEntries(shown.map((spec): [string, never[]] => [spec.name, []])));
+	const hiddenFiles = hidden.map((spec) => createMockTFile(`${spec.name}.md`));
+	const hiddenByPath = new Map(hidden.map((spec) => [`${spec.name}.md`, spec]));
+	app.vault.getMarkdownFiles = () => [...entries.map((entry) => entry.file), ...hiddenFiles];
+	app.metadataCache.getFileCache = (file: { path: string }) => {
+		const spec = hiddenByPath.get(file.path);
+		if (!spec) return null;
+		return { frontmatterLinks: [{ key: 'parent', link: spec.parent, original: `[[${spec.parent}]]` }] };
+	};
+	app.metadataCache.getCache = (path: string) => {
+		const spec = hiddenByPath.get(path);
+		return spec ? { frontmatter: { status: spec.status } } : null;
+	};
+	const changeListeners: Array<(file: { path: string }) => void> = [];
+	(app.metadataCache as any).on = (_name: string, listener: (file: { path: string }) => void) => {
+		changeListeners.push(listener);
+		return {};
+	};
+	const writes: Write[] = [];
+	t.mock.method(app.fileManager, 'processFrontMatter', async (file: { path: string }, fn: (fm: any) => void) => {
+		const fm: Record<string, unknown> = {};
+		fn(fm);
+		writes.push({ path: file.path, fm });
+	});
+	const controller: any = createMockQueryController(entries, [status, parent]);
+	controller.app = app;
+	controller.config.getAsPropertyId = (key: string) =>
+		key === 'groupByProperty' ? status : key === 'subpageParentProperty' ? parent : null;
+	controller.config.set('autoStatus', true);
+	const view: any = new KanbanView(controller, createDivWithMethods());
+	setupKanbanViewWithApp(view, app);
+	triggerDataUpdate(view);
+	return { view, writes, changeListeners, hiddenByPath };
+}
+
+test('sub-pages hidden by the view filter still count for their parent', (t) => {
+	const { view, writes } = buildFilteredBoard(
+		t,
+		[{ name: 'A', status: 'In progress' }],
+		[
+			{ name: 'B', status: 'Done', parent: 'A' },
+			{ name: 'C', status: 'Done', parent: 'A' },
+		],
+	);
+	assert.deepEqual(
+		writes.map((write) => write.path),
+		['A.md'],
+	);
+	assert.equal(statusOf(writes, 'A.md'), 'Done');
+	view.onClose();
+});
+
+test('hidden and shown sub-pages are combined', (t) => {
+	const { view, writes } = buildFilteredBoard(
+		t,
+		[
+			{ name: 'A', status: 'TODO' },
+			{ name: 'C', status: 'In progress', parent: 'A' },
+		],
+		[{ name: 'B', status: 'Done', parent: 'A' }],
+	);
+	assert.equal(statusOf(writes, 'A.md'), 'In progress');
+	assert.ok(!writes.some((write) => write.path === 'B.md'), 'a hidden sub-page is never written');
+	view.onClose();
+});
+
+test('hidden done and waiting sub-pages make their parent wait', (t) => {
+	const { view, writes } = buildFilteredBoard(
+		t,
+		[{ name: 'A', status: 'In progress' }],
+		[
+			{ name: 'B', status: 'Done', parent: 'A' },
+			{ name: 'C', status: 'Waiting', parent: 'A' },
+		],
+	);
+	assert.equal(statusOf(writes, 'A.md'), 'Waiting');
+	view.onClose();
+});
+
+test('a change to a hidden sub-page refreshes the board', (t) => {
+	const { view, writes, changeListeners, hiddenByPath } = buildFilteredBoard(
+		t,
+		[{ name: 'A', status: 'In progress' }],
+		[{ name: 'B', status: 'In progress', parent: 'A' }],
+	);
+	assert.equal(writes.length, 0);
+	assert.equal(changeListeners.length, 1);
+	hiddenByPath.get('B.md')!.status = 'Done';
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	changeListeners[0]({ path: 'B.md' });
+	changeListeners[0]({ path: 'Unrelated.md' });
+	t.mock.timers.tick(100);
+	t.mock.timers.reset();
+	assert.equal(statusOf(writes, 'A.md'), 'Done');
+	view.onClose();
+});

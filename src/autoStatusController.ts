@@ -60,6 +60,28 @@ function valueText(value: { toString(): string } | null | undefined): string {
 }
 
 /**
+ * Notes outside the view whose parent link points at a card in the view, as child -> parent.
+ * Read from the metadata cache (frontmatter links), so no file is opened. Only the first
+ * link of the property counts, like the hierarchy inside the view.
+ */
+function findHiddenChildren(
+	app: App,
+	shown: ReadonlyMap<string, BasesEntry>,
+	propertyName: string,
+): Map<string, string> {
+	const hidden = new Map<string, string>();
+	for (const file of app.vault.getMarkdownFiles()) {
+		if (shown.has(file.path)) continue;
+		const links = app.metadataCache.getFileCache(file)?.frontmatterLinks;
+		const link = links?.find((candidate) => candidate.key === propertyName || candidate.key === `${propertyName}.0`);
+		if (!link) continue;
+		const parent = app.metadataCache.getFirstLinkpathDest(link.link.split(/[#^]/)[0], file.path);
+		if (parent && parent.path !== file.path && shown.has(parent.path)) hidden.set(file.path, parent.path);
+	}
+	return hidden;
+}
+
+/**
  * Keeps parent statuses and dependent pages in step with the notes they follow.
  *
  * `refresh` is a pure computation over the view's entries; `flush` writes only
@@ -69,6 +91,7 @@ export class AutoStatusController {
 	private overridden = new Set<string>();
 	private governed = new Set<string>();
 	private pending = new Map<string, string>();
+	private hiddenChildren = new Set<string>();
 	private recent = new Map<string, { status: string; at: number }>();
 
 	isOverridden(path: string): boolean {
@@ -79,14 +102,26 @@ export class AutoStatusController {
 		return this.governed.has(path);
 	}
 
+	/** True for a sub-page of a card in the view that the view's filters hide. */
+	isHiddenChild(path: string): boolean {
+		return this.hiddenChildren.has(path);
+	}
+
 	overriddenPaths(): string[] {
 		return [...this.overridden];
 	}
 
-	refresh(app: App, entries: BasesEntry[], parentOf: ReadonlyMap<string, string>, settings: AutoStatusSettings): void {
+	refresh(
+		app: App,
+		entries: BasesEntry[],
+		parentOf: ReadonlyMap<string, string>,
+		settings: AutoStatusSettings,
+		parentPropertyName: string | null = null,
+	): void {
 		this.overridden = new Set();
 		this.governed = new Set();
 		this.pending = new Map();
+		this.hiddenChildren = new Set();
 		const { statusPropertyId, dependencyPropertyId } = settings;
 		if (!settings.enabled || !statusPropertyId) return;
 
@@ -104,6 +139,11 @@ export class AutoStatusController {
 			if (targets.length > 0) dependsOn.set(entry.file.path, targets);
 		}
 
+		const hiddenParentOf = parentPropertyName
+			? findHiddenChildren(app, byPath, parentPropertyName)
+			: new Map<string, string>();
+		this.hiddenChildren = new Set(hiddenParentOf.keys());
+
 		const getStatus = (path: string): string => {
 			const entry = byPath.get(path);
 			if (entry) return valueText(entry.getValue(statusPropertyId));
@@ -114,6 +154,7 @@ export class AutoStatusController {
 		const result = computeAutoStatuses({
 			paths: entries.map((entry) => entry.file.path),
 			parentOf,
+			hiddenParentOf,
 			dependsOn,
 			getStatus,
 			overridden: this.overridden,
