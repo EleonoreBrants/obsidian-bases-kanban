@@ -1,5 +1,5 @@
 import type { BasesAllOptions, BasesEntry, BasesPropertyId, HoverPopover, QueryController } from 'obsidian';
-import { BasesView, Keymap, Notice, normalizePath, parsePropertyId } from 'obsidian';
+import { BasesView, Keymap, MarkdownView, Notice, normalizePath, parsePropertyId } from 'obsidian';
 import {
 	createCard as createCardEl,
 	computeCardFingerprint,
@@ -9,7 +9,7 @@ import {
 } from './components/card.ts';
 import { QuickAddModal } from './quickAddModal.ts';
 import { resolveNewCardRules, resolveParentProperties } from './components/newCardRules.ts';
-import { arrangeSubpages, parseParentLinkText, type SubpageInfo } from './utils/subpages.ts';
+import { arrangeSubpages, parseParentLinkText, readHiddenParentNames, type SubpageInfo } from './utils/subpages.ts';
 import {
 	AutoStatusController,
 	DEFAULT_OVERRIDE_PROPERTY,
@@ -1353,10 +1353,27 @@ export class KanbanView extends BasesView {
 		return true;
 	}
 
+	/** Path of the note that embeds this view, or null when it is not embedded in a note. */
+	private _findHostPath(): string | null {
+		let host: string | null = null;
+		this.app.workspace.iterateAllLeaves((leaf) => {
+			const view = leaf.view;
+			if (host === null && view instanceof MarkdownView && view.file && view.containerEl.contains(this.containerEl)) {
+				host = view.file.path;
+			}
+		});
+		return host;
+	}
+
 	private _buildCardCtx(): CardRenderCtx {
 		return {
 			colorRules: this._colorRules,
-			subpages: { enabled: this._subpageParentPropertyId !== null, info: this._subpageInfo },
+			subpages: {
+				enabled: this._subpageParentPropertyId !== null,
+				info: this._subpageInfo,
+				hiddenParentNames: readHiddenParentNames(this.config?.get('hiddenParentNames')),
+				hostPath: this.config?.get('hideHostParent') === false ? null : this._findHostPath(),
+			},
 			autoStatus: {
 				enabled: this._autoSettings.enabled,
 				isOverridden: (path) => this._autoStatus.isOverridden(path),
@@ -2079,6 +2096,18 @@ export class KanbanView extends BasesView {
 				key: 'subpageParentProperty',
 				filter: (prop: string) => !prop.startsWith('file.'),
 				placeholder: 'Optional: link to the parent page',
+			},
+			{
+				displayName: 'Hide parent badge for pages',
+				type: 'multitext',
+				key: 'hiddenParentNames',
+				default: [],
+			},
+			{
+				displayName: 'Hide badge for the page containing this view',
+				type: 'toggle',
+				key: 'hideHostParent',
+				default: true,
 			},
 			{
 				displayName: 'Sub-page indent (px)',

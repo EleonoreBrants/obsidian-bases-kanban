@@ -401,6 +401,11 @@ export class TextComponent {
 	}
 }
 
+export class MarkdownView {
+	file: unknown = null;
+	containerEl: unknown = null;
+}
+
 export class Notice {
 	static notices: Array<string | DocumentFragment> = [];
 

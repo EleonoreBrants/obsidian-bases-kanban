@@ -102,3 +102,20 @@ export function arrangeSubpages(paths: readonly string[], parentOf: ReadonlyMap<
 	for (const path of paths) visit(path, 0);
 	return { order, info };
 }
+
+function noteName(pathOrName: string): string {
+	return (pathOrName.split('/').pop() ?? pathOrName).replace(/\.md$/i, '').trim().toLowerCase();
+}
+
+/** Whether a card's "parent" badge is redundant: parent is listed by name, or is the note hosting the view. */
+export function isParentBadgeHidden(parentPath: string, hiddenNames: string[], hostPath: string | null): boolean {
+	if (hostPath && parentPath === hostPath) return true;
+	const name = noteName(parentPath);
+	return hiddenNames.some((hidden) => noteName(hidden) === name);
+}
+
+/** Names from the "hide parent badge" option: a list, or text separated by commas/newlines. */
+export function readHiddenParentNames(raw: unknown): string[] {
+	const items = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\n]/) : [];
+	return items.map((item) => String(item).trim()).filter(Boolean);
+}

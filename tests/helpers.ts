@@ -279,6 +279,7 @@ export function createMockApp(
 			getMostRecentLeaf,
 			mostRecentLeaf,
 			getActiveFile: (): null => null,
+			iterateAllLeaves: (): void => undefined,
 		} as any,
 		fileManager: {
 			processFrontMatter,

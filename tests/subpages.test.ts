@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BasesPropertyId } from 'obsidian';
 import { KanbanView } from '../src/kanbanView.ts';
-import { arrangeSubpages, parseParentLinkText } from '../src/utils/subpages.ts';
+import {
+	arrangeSubpages,
+	isParentBadgeHidden,
+	parseParentLinkText,
+	readHiddenParentNames,
+} from '../src/utils/subpages.ts';
 import { ListValue, NullValue, StringValue } from './mocks/obsidian.ts';
 import {
 	createDivWithMethods,
@@ -151,4 +156,16 @@ test('a child dropped outside its group snaps back, among siblings it reorders',
 	);
 	assert.equal(writes.length, 0);
 	view.onClose();
+});
+
+test('parent badge hides the host page and listed names, ignoring path, extension and case', () => {
+	assert.equal(isParentBadgeHidden('A/Projet.md', [], 'A/Projet.md'), true);
+	assert.equal(isParentBadgeHidden('A/Projet.md', ['projet'], null), true);
+	assert.equal(isParentBadgeHidden('A/Projet.md', ['Autre'], 'B/Autre.md'), false);
+});
+
+test('hidden parent names are read from lists and delimited text', () => {
+	assert.deepEqual(readHiddenParentNames(' a, b\nc '), ['a', 'b', 'c']);
+	assert.deepEqual(readHiddenParentNames(['x', ' ']), ['x']);
+	assert.deepEqual(readHiddenParentNames(undefined), []);
 });

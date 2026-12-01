@@ -3,11 +3,13 @@ import { Keymap, MarkdownRenderer, NullValue, StringValue, setIcon } from 'obsid
 import type { TFile } from 'obsidian';
 import { CSS_CLASSES, DATA_ATTRIBUTES } from '../constants.ts';
 import { findRuleColor, type ColorRule } from '../utils/colorRules.ts';
-import { MAX_RENDERED_DEPTH, type SubpageInfo } from '../utils/subpages.ts';
+import { isParentBadgeHidden, MAX_RENDERED_DEPTH, type SubpageInfo } from '../utils/subpages.ts';
 
 export interface SubpageRenderCtx {
 	enabled: boolean;
 	info: Map<string, SubpageInfo>;
+	hiddenParentNames?: string[];
+	hostPath?: string | null;
 }
 
 export interface AutoStatusRenderCtx {
@@ -68,9 +70,16 @@ export function computeCardFingerprint(entry: BasesEntry, ctx: CardRenderCtx): s
 		parts.push(val === null ? '' : val.toString());
 	}
 	parts.push(getCardBannerColor(entry, ctx) ?? '');
-	if (ctx.subpages.enabled) parts.push(ctx.subpages.info.get(entry.file.path)?.orphanParentPath ?? '');
+	if (ctx.subpages.enabled) parts.push(visibleOrphanParent(entry.file.path, ctx) ?? '');
 	if (isOverridden(entry, ctx)) parts.push('override');
 	return parts.join('\x00');
+}
+
+function visibleOrphanParent(path: string, ctx: CardRenderCtx): string | null {
+	const parent = ctx.subpages.info.get(path)?.orphanParentPath;
+	if (!parent) return null;
+	const { hiddenParentNames = [], hostPath = null } = ctx.subpages;
+	return isParentBadgeHidden(parent, hiddenParentNames, hostPath) ? null : parent;
 }
 
 function isOverridden(entry: BasesEntry, ctx: CardRenderCtx): boolean {
@@ -155,7 +164,7 @@ export function createCard(entry: BasesEntry, ctx: CardRenderCtx, cb: CardCallba
 	if (ctx.subpages.enabled) {
 		const subpageInfo = ctx.subpages.info.get(filePath);
 		applyCardDepth(cardEl, subpageInfo);
-		const orphanParent = subpageInfo?.orphanParentPath;
+		const orphanParent = visibleOrphanParent(filePath, ctx);
 		if (orphanParent) {
 			const parentName = orphanParent.split('/').pop()?.replace(/\.md$/i, '') ?? orphanParent;
 			const pill = cardEl.createDiv({ cls: CSS_CLASSES.CARD_PARENT_PILL, text: `↳ ${parentName}` });
