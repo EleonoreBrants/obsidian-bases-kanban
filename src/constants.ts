@@ -1,5 +1,6 @@
 /**
  * Constants used throughout the Kanban view
+ * (sandbox workflow test)
  */
 
 /** Label used for entries without a property value */
