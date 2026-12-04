@@ -31,3 +31,4 @@ npm run release:perso -- [patch|minor|major|x.y.z] [-m "release notes"] [--dry-r
 - Changesets are not used for personal releases; do not run `npm run version`.
 - If the build or lint fails, version files are restored and nothing is committed.
 - BRAT: **Add beta plugin** with `EleonoreBrants/obsidian-bases-kanban`. The plugin id is `kanban-bases-view-perso` (set in `manifest.json`; never change it after install).
+- In the sandbox, put Node on the PATH first: `export PATH=$HOME/.nvm/versions/node/v24.22.1/bin:$PATH`. The script finds the `gh` login by itself (`GH_CONFIG_DIR`); the profile `My-sandbox` must list `~/.nvm` and `~/.config/gh` in `read`.

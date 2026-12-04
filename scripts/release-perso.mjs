@@ -4,9 +4,20 @@
 // If the current manifest version has never been released, it is released as-is (no bump).
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { readJson, writeJson } from './release-utils.mjs';
 
 const root = process.cwd();
+
+// The sandbox moves XDG_CONFIG_HOME, so gh cannot find its login there: point it
+// at the real config folder. Remove this once the sandbox profile keeps the XDG paths.
+if (!process.env.GH_CONFIG_DIR) {
+	const user = process.env.USER || process.env.LOGNAME;
+	const candidates = [join(homedir(), '.config', 'gh'), user ? `/home/${user}/.config/gh` : ''];
+	const found = candidates.find((dir) => dir && existsSync(join(dir, 'hosts.yml')));
+	if (found) process.env.GH_CONFIG_DIR = found;
+}
 const FILES = ['manifest.json', 'package.json', 'package-lock.json', 'versions.json'];
 const ASSETS = ['dist/main.js', 'dist/manifest.json', 'dist/styles.css'];
 
