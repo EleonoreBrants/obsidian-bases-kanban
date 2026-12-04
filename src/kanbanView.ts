@@ -58,6 +58,7 @@ import {
 	UNCATEGORIZED_LABEL,
 } from './constants.ts';
 import { mergeCardOrder } from './utils/cardOrder.ts';
+import { type CardOrderUpdate, sortByCardOrder, writeCardOrders } from './utils/explicitCardOrder.ts';
 import type { DebouncedFn } from './utils/debounce.ts';
 import { debounce } from './utils/debounce.ts';
 import { cardDragAnimation } from './utils/dragAnimation.ts';
@@ -122,6 +123,8 @@ export class KanbanView extends BasesView {
 	private legacyData: LegacyData | null;
 	private groupByPropertyId: BasesPropertyId | null = null;
 	private swimlaneByPropertyId: BasesPropertyId | null = null;
+	private cardOrderPropertyId: BasesPropertyId | null = null;
+	private cardOrderWrites = Promise.resolve();
 	private cardTitlePropertyId: BasesPropertyId | null = null;
 	private imagePropertyId: BasesPropertyId | null = null;
 	private _subpageParentPropertyId: BasesPropertyId | null = null;
@@ -267,6 +270,9 @@ export class KanbanView extends BasesView {
 	private loadConfig(): void {
 		this.groupByPropertyId = this.config.getAsPropertyId('groupByProperty');
 		this.swimlaneByPropertyId = this.config.getAsPropertyId('swimlaneByProperty');
+		this.cardOrderPropertyId = this.config.get('cardOrderProperty')
+			? this.config.getAsPropertyId('cardOrderProperty')
+			: null;
 		this.cardTitlePropertyId = this.config.getAsPropertyId('cardTitleProperty');
 		this.imagePropertyId = this.config.getAsPropertyId('imageProperty');
 		const subpageProperty = this.config.getAsPropertyId('subpageParentProperty');
@@ -430,6 +436,21 @@ export class KanbanView extends BasesView {
 			if (!this.groupByPropertyId) {
 				this.groupByPropertyId = availablePropertyIds[0];
 			}
+			const cardOrderPropertyId = this.cardOrderPropertyId;
+			// Renumbering writes to notes and must leave the grouping properties intact.
+			if (
+				cardOrderPropertyId &&
+				(!cardOrderPropertyId.startsWith('note.') ||
+					cardOrderPropertyId === this.groupByPropertyId ||
+					cardOrderPropertyId === this.swimlaneByPropertyId)
+			) {
+				this.fullReset();
+				this.containerEl.createDiv({
+					text: EMPTY_STATE_MESSAGES.CARD_ORDER_PROPERTY_INVALID,
+					cls: CSS_CLASSES.EMPTY_STATE,
+				});
+				return;
+			}
 			// If groupByPropertyId is set but is no longer in availablePropertyIds
 			// (e.g. all notes with that property were removed), keep the configured
 			// value so the board renders from persisted prefs rather than switching
@@ -491,6 +512,7 @@ export class KanbanView extends BasesView {
 			// Drop card order entries that the live data proves wrong before they
 			// are applied, so a stale path cannot keep pinning a card's old slot.
 			if (
+				!cardOrderPropertyId &&
 				!sortActive &&
 				!this._dragging &&
 				this._pruneCardOrders(this.buildLivePathToKey(groupedByLane, groupedEntries))
@@ -498,9 +520,14 @@ export class KanbanView extends BasesView {
 				this._persistPrefs();
 			}
 
-			// Apply manual card order only when the Base itself is not sorted.
-			// When sorting is active, Bases has already ordered `entries`.
-			if (!sortActive && groupedByLane) {
+			// Explicit order takes precedence over Base sort within each cell.
+			if (cardOrderPropertyId) {
+				for (const columns of groupedByLane?.values() ?? [groupedEntries]) {
+					columns.forEach((cellEntries, columnValue) => {
+						columns.set(columnValue, sortByCardOrder(cellEntries, cardOrderPropertyId));
+					});
+				}
+			} else if (!sortActive && groupedByLane) {
 				groupedByLane.forEach((columns, laneValue) => {
 					columns.forEach((cellEntries, columnValue) => {
 						const savedOrder = this._prefs.cardOrders[this.cardOrderKey(laneValue, columnValue)];
@@ -1616,7 +1643,11 @@ export class KanbanView extends BasesView {
 					this._normalizeSubpageDom(evt.to);
 					if (evt.from !== evt.to) this._normalizeSubpageDom(evt.from);
 				}
-				void this.handleCardDrop(evt);
+				void this.handleCardDrop(evt).catch((error: unknown) => {
+					console.error('Error saving card order:', error);
+					new Notice('Could not save card order.');
+					this.render();
+				});
 			},
 		});
 		this._columnSortables.set(value, sortable);
@@ -1679,21 +1710,27 @@ export class KanbanView extends BasesView {
 			: null;
 		const newLaneValue = swimlaneActive ? newLaneEl.getAttribute(DATA_ATTRIBUTES.SWIMLANE_VALUE) : null;
 
-		// Capture only the visible order, retaining the saved hidden paths.
-		const saveColumnOrder = (key: string, bodyEl: Element): void => {
-			const paths = Array.from(bodyEl.querySelectorAll(`.${CSS_CLASSES.CARD}`))
-				.map((c) => (c.instanceOf(HTMLElement) ? c.getAttribute(DATA_ATTRIBUTES.ENTRY_PATH) : null))
+		const getColumnPaths = (bodyEl: Element): string[] =>
+			Array.from(bodyEl.querySelectorAll(`.${CSS_CLASSES.CARD}`))
+				.map((card) => card.getAttribute(DATA_ATTRIBUTES.ENTRY_PATH))
 				.filter((p): p is string => p !== null);
-			this._prefs.cardOrders[key] = mergeCardOrder(this._prefs.cardOrders[key] ?? [], paths, entryPath);
+		// Retain saved paths outside the current filter in implicit mode.
+		const saveColumnOrder = (key: string, bodyEl: Element): void => {
+			this._prefs.cardOrders[key] = mergeCardOrder(this._prefs.cardOrders[key] ?? [], getColumnPaths(bodyEl), entryPath);
 		};
 
 		const oldKey = this.cardOrderKey(oldLaneValue, oldColumnValue ?? '');
 		const newKey = this.cardOrderKey(newLaneValue, newColumnValue);
 		const sortActive = this.hasActiveSort();
+		const orderProperty = this.cardOrderPropertyId ? parsePropertyId(this.cardOrderPropertyId).name : null;
 
-		// Same cell reorder: update prefs and persist
+		// A same-cell drop only changes the order of cards.
 		if (oldLaneValue === newLaneValue && oldColumnValue === newColumnValue) {
 			if (!this.didSortableIndexChange(evt)) return;
+			if (orderProperty !== null) {
+				await this.saveExplicitCardOrder(orderProperty, this.getCardOrderUpdates(getColumnPaths(evt.to)));
+				return;
+			}
 			if (sortActive) {
 				new Notice(SORTED_CARD_ORDER_NOTICE, 4000);
 				this.render();
@@ -1704,8 +1741,8 @@ export class KanbanView extends BasesView {
 			return;
 		}
 
-		// Cross-cell drop: capture DOM order for both source and destination
-		if (!sortActive) {
+		// In manual view order, save both cells before the grouping update reaches Bases.
+		if (orderProperty === null && !sortActive) {
 			if (oldColumnEl?.instanceOf(HTMLElement) && oldColumnValue) {
 				const oldBody = oldColumnEl.querySelector(`.${CSS_CLASSES.COLUMN_BODY}`);
 				if (oldBody) saveColumnOrder(oldKey, oldBody);
@@ -1735,37 +1772,33 @@ export class KanbanView extends BasesView {
 			return;
 		}
 
+		const properties: Record<string, string | number | boolean> = {
+			[parsePropertyId(this._prefsPropertyId).name]: newColumnValue === UNCATEGORIZED_LABEL ? '' : newColumnValue,
+		};
+		const laneProperty = this._prefsSwimlanePropertyId;
+		if (swimlaneActive && laneProperty && newLaneValue !== null && oldLaneValue !== newLaneValue) {
+			properties[parsePropertyId(laneProperty).name] = newLaneValue === UNCATEGORIZED_LABEL ? '' : newLaneValue;
+		}
+
+		// A governed card (it has sub-pages or waits for a page) that leaves its
+		// column by hand stops following the automatic rules until it is reset.
+		if (this._autoSettings.enabled && this._autoStatus.isGoverned(entryPath) && oldColumnValue !== newColumnValue) {
+			properties[this._autoSettings.overrideName] = true;
+		}
+
+		if (orderProperty !== null) {
+			const targetPaths = getColumnPaths(evt.to);
+			// Save the moved card's rank with its new grouping in one frontmatter update.
+			properties[orderProperty] = targetPaths.indexOf(entryPath) + 1;
+			const updates = [
+				...this.getCardOrderUpdates(getColumnPaths(evt.from)),
+				...this.getCardOrderUpdates(targetPaths, entryPath),
+			];
+			return this.saveExplicitCardOrder(orderProperty, updates, () => this.updateMovedCard(entry.file, properties));
+		}
+
 		try {
-			const columnValueToSet = newColumnValue === UNCATEGORIZED_LABEL ? '' : newColumnValue;
-			const columnPropertyName = parsePropertyId(this._prefsPropertyId).name;
-
-			const swimlanePropertyId = swimlaneActive ? this._prefsSwimlanePropertyId : null;
-			const swimlaneCrossed =
-				swimlaneActive && swimlanePropertyId !== null && newLaneValue !== null && oldLaneValue !== newLaneValue;
-			const swimlanePropertyName = swimlaneCrossed ? parsePropertyId(swimlanePropertyId).name : null;
-			const swimlaneValueToSet = swimlaneCrossed && newLaneValue !== UNCATEGORIZED_LABEL ? newLaneValue : '';
-
-			// A governed card (it has sub-pages or waits for a page) that leaves its
-			// column by hand stops following the automatic rules until it is reset.
-			const overrideName =
-				this._autoSettings.enabled && this._autoStatus.isGoverned(entryPath) && oldColumnValue !== newColumnValue
-					? this._autoSettings.overrideName
-					: null;
-			await this.app.fileManager.processFrontMatter(entry.file, (frontmatter: Record<string, unknown>) => {
-				if (columnValueToSet === '') {
-					delete frontmatter[columnPropertyName];
-				} else {
-					frontmatter[columnPropertyName] = columnValueToSet;
-				}
-				if (swimlanePropertyName) {
-					if (swimlaneValueToSet === '') {
-						delete frontmatter[swimlanePropertyName];
-					} else {
-						frontmatter[swimlanePropertyName] = swimlaneValueToSet;
-					}
-				}
-				if (overrideName) frontmatter[overrideName] = true;
-			});
+			await this.updateMovedCard(entry.file, properties);
 		} catch (error) {
 			console.error('Error updating entry property:', error);
 			// The write failed, so the card never moved; drop the pending move
@@ -1773,6 +1806,16 @@ export class KanbanView extends BasesView {
 			this._pendingMoves.delete(entryPath);
 			this.render();
 		}
+	}
+
+	/** Apply a cross-cell move in one write. Empty group values clear the property. */
+	private updateMovedCard(file: TFile, properties: Record<string, string | number | boolean>): Promise<void> {
+		return this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
+			for (const [key, value] of Object.entries(properties)) {
+				if (value === '') delete frontmatter[key];
+				else frontmatter[key] = value;
+			}
+		});
 	}
 
 	private findCardEl(path: string): HTMLElement | null {
@@ -1859,6 +1902,28 @@ export class KanbanView extends BasesView {
 		if (Array.isArray(sortConfig)) return sortConfig.length > 0;
 		if (!sortConfig || typeof sortConfig !== 'object') return Boolean(sortConfig);
 		return Object.keys(sortConfig).length > 0;
+	}
+
+	/**
+	 * Capture visible positions before queued writes or a Bases refresh change the board.
+	 * A skipped card keeps its position in the sequence because the move writes its rank.
+	 */
+	private getCardOrderUpdates(paths: string[], skipPath?: string): CardOrderUpdate[] {
+		return paths.flatMap((path, index) => {
+			const file = this._entryMap.get(path)?.file;
+			return file && path !== skipPath ? [{ file, order: index + 1 }] : [];
+		});
+	}
+
+	private saveExplicitCardOrder(
+		property: string,
+		updates: CardOrderUpdate[],
+		moveCard?: () => Promise<void>,
+	): Promise<void> {
+		const write = this.cardOrderWrites.then(moveCard).then(() => writeCardOrders(this.app.vault, property, updates));
+		// Keep later drops queued while reporting this drop's failure to its caller.
+		this.cardOrderWrites = write.catch(() => {});
+		return write;
 	}
 
 	private getOrderedColumnValues(liveValues: string[]): string[] {
@@ -2055,6 +2120,13 @@ export class KanbanView extends BasesView {
 				key: 'swimlaneSort',
 				default: 'manual',
 				options: { manual: 'Manual', asc: 'Ascending', desc: 'Descending' },
+			},
+			{
+				displayName: 'Card order',
+				type: 'property',
+				key: 'cardOrderProperty',
+				filter: (prop: string) => prop.startsWith('note.'),
+				placeholder: 'Select an order property',
 			},
 			{
 				displayName: 'Add card to column folder',

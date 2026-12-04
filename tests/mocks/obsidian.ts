@@ -71,6 +71,7 @@ export interface App {
 	};
 	metadataCache: MetadataCache;
 	vault: {
+		process(file: TFile, update: (content: string) => string): Promise<string>;
 		getMarkdownFiles(): TFile[];
 		getFolderByPath(path: string): { path: string; name: string } | null;
 		getAbstractFileByPath(path: string): TFile | null;
@@ -425,10 +426,6 @@ export class Notice {
 	hide(): void {}
 }
 
-export function parseYaml(text: string): unknown {
-	return JSON.parse(text);
-}
-
 export function normalizePath(path: string): string {
 	return path.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
 }
@@ -445,4 +442,20 @@ export function parsePropertyId(propertyId: BasesPropertyId): { name: string; ty
 		name: propertyId,
 		type: 'note',
 	};
+}
+
+export function parseYaml(content: string): unknown {
+	// Unit-test frontmatter uses JSON, a subset of YAML.
+	return content.trim() ? JSON.parse(content) : null;
+}
+
+export function stringifyYaml(value: unknown): string {
+	return `${JSON.stringify(value)}\n`;
+}
+
+export function getFrontMatterInfo(content: string) {
+	const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m.exec(content);
+	if (!match || match.index !== 0) return { exists: false, frontmatter: '', from: 0, to: 0, contentStart: 0 };
+	const from = content.indexOf('\n') + 1;
+	return { exists: true, frontmatter: match[1], from, to: from + match[1].length, contentStart: match[0].length };
 }

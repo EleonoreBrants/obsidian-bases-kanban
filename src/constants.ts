@@ -105,6 +105,7 @@ export const CSS_CLASSES = {
 	CARD_GHOST: 'obk-card-ghost',
 	CARD_CHOSEN: 'obk-card-chosen',
 	CARD_PROPERTY: 'obk-card-property',
+	CARD_PROPERTY_DATE_INPUT: 'obk-card-property-date-input',
 	CARD_PROPERTY_WRAP: 'obk-card-property-wrap',
 	CARD_PROPERTY_LABEL: 'obk-card-property-label',
 	CARD_PROPERTY_VALUE: 'obk-card-property-value',
@@ -148,4 +149,5 @@ export const DEBOUNCE_DELAY = 50;
 export const EMPTY_STATE_MESSAGES = {
 	NO_ENTRIES: 'No entries found. Add some notes to your base.',
 	NO_PROPERTIES: 'No properties found in entries.',
+	CARD_ORDER_PROPERTY_INVALID: 'Choose a note property for card order that is separate from both grouping properties.',
 } as const;
