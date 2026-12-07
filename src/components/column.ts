@@ -1,3 +1,4 @@
+import { clearSubpageGroups } from './subpageGroups.ts';
 import type { BasesEntry, MetadataCache } from 'obsidian';
 import { setIcon } from 'obsidian';
 import { COLOR_PALETTE, CSS_CLASSES, DATA_ATTRIBUTES } from '../constants.ts';
@@ -175,6 +176,7 @@ export function patchColumnCards(
 		existingAddBtn.remove();
 	}
 
+	if (!ctx.dragging) clearSubpageGroups(body);
 	const newPaths = new Set(newEntries.map((e) => e.file.path));
 	const existingCards = new Map<string, HTMLElement>();
 	body.querySelectorAll<HTMLElement>(`.${CSS_CLASSES.CARD}`).forEach((card) => {

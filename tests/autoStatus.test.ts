@@ -287,3 +287,23 @@ test('parseLinkTexts drops empty items', () => {
 	const value = new ListValue([new StringValue('  '), new StringValue('[[Kept]]'), new StringValue('')]);
 	assert.deepEqual(parseLinkTexts(value), ['Kept']);
 });
+
+test('a note whose pages are all done is reported as unblocked, whatever its status', () => {
+	const waiting = run({ paths: ['A', 'B'], deps: { A: ['B'] }, statuses: { A: 'Waiting', B: 'Done' } });
+	assert.deepEqual([...waiting.unblocked], ['A']);
+	assert.equal(waiting.changes.get('A'), terms.todo);
+	const inProgress = run({ paths: ['A', 'B'], deps: { A: ['B'] }, statuses: { A: 'In progress', B: 'Done' } });
+	assert.deepEqual([...inProgress.unblocked], ['A']);
+	assert.equal(inProgress.changes.size, 0);
+});
+
+test('a note still waiting for a page is not unblocked, nor is one in a cycle', () => {
+	const pending = run({
+		paths: ['A', 'B', 'C'],
+		deps: { A: ['B', 'C'] },
+		statuses: { A: 'Waiting', B: 'Done', C: 'TODO' },
+	});
+	assert.equal(pending.unblocked.size, 0);
+	const cycle = run({ paths: ['A', 'B'], deps: { A: ['B'], B: ['A'] }, statuses: { A: 'TODO', B: 'TODO' } });
+	assert.equal(cycle.unblocked.size, 0);
+});

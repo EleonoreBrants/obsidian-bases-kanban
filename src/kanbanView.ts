@@ -9,7 +9,15 @@ import {
 } from './components/card.ts';
 import { QuickAddModal } from './quickAddModal.ts';
 import { resolveNewCardRules, resolveParentProperties } from './components/newCardRules.ts';
-import { arrangeSubpages, parseParentLinkText, readHiddenParentNames, type SubpageInfo } from './utils/subpages.ts';
+import {
+	arrangeSubpages,
+	isParentBadgeHidden,
+	parseParentLinkText,
+	readHiddenParentNames,
+	type ArrangeOptions,
+	type SubpageInfo,
+} from './utils/subpages.ts';
+import { clearSubpageGroups, syncSubpageDecorations } from './components/subpageGroups.ts';
 import {
 	AutoStatusController,
 	DEFAULT_OVERRIDE_PROPERTY,
@@ -108,6 +116,9 @@ export function isCollapsedLanes(value: unknown): value is Record<string, string
 
 export class KanbanView extends BasesView {
 	private collapsedColumns = new Set<string>();
+	/** Cards and groups whose sub-pages are folded, as `cardCollapseKey`/`groupCollapseKey` keys. */
+	private collapsedSubpages = new Set<string>();
+	private _lastSubpageOptionsKey: string | undefined = undefined;
 	private columnRemovalModal: ConfirmColumnRemovalModal | null = null;
 	// Test ownership directly rather than relying on globally unique group IDs.
 	private readonly cardSortableGroup: Sortable.GroupOptions = {
@@ -132,6 +143,7 @@ export class KanbanView extends BasesView {
 	// path -> parent note path, for every entry whose parent link resolves to a note.
 	private _parentOf: Map<string, string> = new Map();
 	private _subpageInfo: Map<string, SubpageInfo> = new Map();
+	private _arrangeOptions: ArrangeOptions = {};
 	private _autoStatus = new AutoStatusController();
 	private _autoSettings: AutoStatusSettings = DISABLED_AUTO_STATUS;
 	private _lastAutoKey = '';
@@ -474,6 +486,10 @@ export class KanbanView extends BasesView {
 			this.collapsedColumns = new Set(
 				isCollapsedLanes(rawCollapsedColumns) ? (rawCollapsedColumns[this.groupByPropertyId] ?? []) : [],
 			);
+			const rawCollapsedSubpages = this.config.get('collapsedSubpages');
+			this.collapsedSubpages = new Set(
+				isCollapsedLanes(rawCollapsedSubpages) ? (rawCollapsedSubpages[this.groupByPropertyId] ?? []) : [],
+			);
 			const hasNoSavedColumns = this._prefs.columnOrder.length === 0;
 			if (hasNoEntries && hasNoSavedColumns) {
 				this.fullReset();
@@ -628,6 +644,9 @@ export class KanbanView extends BasesView {
 			const autoChanged = autoKey !== this._lastAutoKey;
 			this._lastAutoKey = autoKey;
 
+			const subpageOptionsKey = String(this._collapsibleSubpages());
+			const subpageOptionsChanged = subpageOptionsKey !== this._lastSubpageOptionsKey;
+			this._lastSubpageOptionsKey = subpageOptionsKey;
 			const subpagePropertyChanged = this._subpageParentPropertyId !== this._lastSubpageParentPropertyId;
 			this._lastSubpageParentPropertyId = this._subpageParentPropertyId;
 
@@ -635,6 +654,7 @@ export class KanbanView extends BasesView {
 			const optionsChanged =
 				autoChanged ||
 				subpagePropertyChanged ||
+				subpageOptionsChanged ||
 				colorRulesChanged ||
 				orderChanged ||
 				wrapChanged ||
@@ -671,6 +691,7 @@ export class KanbanView extends BasesView {
 			} else {
 				this.patchBoard(orderedValues, lanes, hasSwimlanes);
 			}
+			this._syncSubpageDecorations();
 			this.reapplyActiveCard();
 			this._syncOverrideBar();
 			this._autoStatus.flush(this.app, entries, this._autoSettings, this._dragging || this._pendingMoves.size > 0);
@@ -1232,6 +1253,9 @@ export class KanbanView extends BasesView {
 	private _refreshSubpageParents(entries: BasesEntry[]): void {
 		this._parentOf = new Map();
 		this._subpageInfo = new Map();
+		const hiddenNames = readHiddenParentNames(this.config?.get('hiddenParentNames'));
+		const hostPath = this.config?.get('hideHostParent') === false ? null : this._findHostPath();
+		this._arrangeOptions = { groupParent: (parent) => !isParentBadgeHidden(parent, hiddenNames, hostPath) };
 		const propertyId = this._subpageParentPropertyId;
 		if (!propertyId) return;
 		for (const entry of entries) {
@@ -1247,6 +1271,7 @@ export class KanbanView extends BasesView {
 		const { order, info } = arrangeSubpages(
 			cellEntries.map((entry) => entry.file.path),
 			this._parentOf,
+			this._arrangeOptions,
 		);
 		info.forEach((value, path) => this._subpageInfo.set(path, value));
 		const byPath = new Map(cellEntries.map((entry) => [entry.file.path, entry]));
@@ -1264,7 +1289,9 @@ export class KanbanView extends BasesView {
 			const path = card.getAttribute(DATA_ATTRIBUTES.ENTRY_PATH);
 			if (path) byPath.set(path, card);
 		}
-		const { order, info } = arrangeSubpages([...byPath.keys()], this._parentOf);
+		clearSubpageGroups(bodyEl);
+		const { order, info } = arrangeSubpages([...byPath.keys()], this._parentOf, this._arrangeOptions);
+		info.forEach((value, path) => this._subpageInfo.set(path, value));
 		let next = bodyEl.firstElementChild;
 		for (const path of order) {
 			const card = byPath.get(path);
@@ -1273,6 +1300,40 @@ export class KanbanView extends BasesView {
 			next = card.nextElementSibling;
 			applyCardDepth(card, info.get(path));
 		}
+		this._syncSubpageBody(bodyEl);
+	}
+
+	private _collapsibleSubpages(): boolean {
+		return this.config?.get('collapsibleSubpages') !== false;
+	}
+
+	/** Fold collapsed sub-pages and place group headers in every column body. */
+	private _syncSubpageDecorations(): void {
+		if (!this._subpageParentPropertyId || this._dragging) return;
+		this.containerEl
+			.querySelectorAll<HTMLElement>(`.${CSS_CLASSES.COLUMN_BODY}`)
+			.forEach((body) => this._syncSubpageBody(body));
+	}
+
+	private _syncSubpageBody(body: HTMLElement): void {
+		syncSubpageDecorations(body, {
+			app: this.app,
+			info: this._subpageInfo,
+			collapsed: this.collapsedSubpages,
+			collapsible: this._collapsibleSubpages(),
+			onToggle: (key) => this._toggleSubpages(key),
+		});
+	}
+
+	private _toggleSubpages(key: string): void {
+		const property = this._prefsPropertyId;
+		if (!property) return;
+		const collapsed = new Set(this.collapsedSubpages);
+		if (collapsed.has(key)) collapsed.delete(key);
+		else collapsed.add(key);
+		this._persistConfigKey('collapsedSubpages', isCollapsedLanes, [...collapsed], property);
+		this.collapsedSubpages = collapsed;
+		this.render();
 	}
 
 	/** A hidden sub-page never reaches the view, so its changes are picked up from the metadata cache. */
@@ -1398,8 +1459,8 @@ export class KanbanView extends BasesView {
 			subpages: {
 				enabled: this._subpageParentPropertyId !== null,
 				info: this._subpageInfo,
-				hiddenParentNames: readHiddenParentNames(this.config?.get('hiddenParentNames')),
-				hostPath: this.config?.get('hideHostParent') === false ? null : this._findHostPath(),
+				collapsible: this._collapsibleSubpages(),
+				collapsed: this.collapsedSubpages,
 			},
 			autoStatus: {
 				enabled: this._autoSettings.enabled,
@@ -1425,6 +1486,7 @@ export class KanbanView extends BasesView {
 			onOpenInBackgroundTab: (file) => this.openInBackgroundTab(file),
 			onAddChild: (cardEl, file) => this._addSubpage(cardEl, file),
 			onResetOverride: (file) => void this._resetOverrides([file.path]),
+			onToggleSubpages: (key) => this._toggleSubpages(key),
 		};
 	}
 
@@ -1610,6 +1672,8 @@ export class KanbanView extends BasesView {
 	private attachCardSortable(body: HTMLElement, value: string): void {
 		const sortable = new Sortable(body, {
 			group: this.cardSortableGroup,
+			// Group headers sit among the cards but are not draggable.
+			draggable: `.${CSS_CLASSES.CARD}`,
 			// If the pointer leaves valid cells (including another view), discard
 			// any local preview traversed on the way there.
 			revertOnSpill: true,
@@ -2182,6 +2246,12 @@ export class KanbanView extends BasesView {
 				default: true,
 			},
 			{
+				displayName: 'Fold sub-pages under their parent',
+				type: 'toggle',
+				key: 'collapsibleSubpages',
+				default: true,
+			},
+			{
 				displayName: 'Sub-page indent (px)',
 				type: 'slider',
 				key: 'subpageIndent',
@@ -2221,6 +2291,12 @@ export class KanbanView extends BasesView {
 				key: 'dependencyProperty',
 				filter: (prop: string) => !prop.startsWith('file.'),
 				placeholder: 'Optional: links to the pages it waits for',
+			},
+			{
+				displayName: 'Clear dependency link when unblocked',
+				type: 'toggle',
+				key: 'clearDependencies',
+				default: true,
 			},
 			{
 				displayName: 'Override property',

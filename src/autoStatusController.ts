@@ -1,7 +1,7 @@
 import type { App, BasesEntry, BasesPropertyId } from 'obsidian';
 import { NullValue, parsePropertyId } from 'obsidian';
 import { computeAutoStatuses } from './utils/autoStatus.ts';
-import { readStatusTerms, sameStatus, type StatusTerms } from './utils/parentStatus.ts';
+import { readStatusTerms, type StatusTerms } from './utils/parentStatus.ts';
 import { parseLinkTexts } from './utils/subpages.ts';
 
 export const DEFAULT_OVERRIDE_PROPERTY = 'kanban-override';
@@ -20,6 +20,10 @@ export interface AutoStatusSettings {
 	statusName: string | null;
 	statusPropertyId: BasesPropertyId | null;
 	dependencyPropertyId: BasesPropertyId | null;
+	/** Frontmatter key of the dependency property. */
+	dependencyName: string | null;
+	/** Remove the dependency link from a note once everything it waited for is done. */
+	clearDependencies: boolean;
 	/** Frontmatter key set on a note whose automatic status was overridden by hand. */
 	overrideName: string;
 	terms: StatusTerms;
@@ -30,6 +34,8 @@ export const DISABLED_AUTO_STATUS: AutoStatusSettings = {
 	statusName: null,
 	statusPropertyId: null,
 	dependencyPropertyId: null,
+	dependencyName: null,
+	clearDependencies: true,
 	overrideName: DEFAULT_OVERRIDE_PROPERTY,
 	terms: { todo: 'TODO', inProgress: 'In progress', waiting: 'Waiting', done: 'Done' },
 };
@@ -49,6 +55,8 @@ export function readAutoStatusSettings(config: ConfigReader, groupBy: BasesPrope
 		statusName,
 		statusPropertyId: statusName ? groupBy : null,
 		dependencyPropertyId: notePropertyName(dependency) ? dependency : null,
+		dependencyName: notePropertyName(dependency),
+		clearDependencies: config.get('clearDependencies') !== false,
 		overrideName: typeof rawOverride === 'string' && rawOverride.trim() ? rawOverride.trim() : DEFAULT_OVERRIDE_PROPERTY,
 		terms: readStatusTerms((key) => config.get(key)),
 	};
@@ -91,6 +99,7 @@ export class AutoStatusController {
 	private overridden = new Set<string>();
 	private governed = new Set<string>();
 	private pending = new Map<string, string>();
+	private pendingClears = new Set<string>();
 	private hiddenChildren = new Set<string>();
 	private recent = new Map<string, { status: string; at: number }>();
 
@@ -121,6 +130,7 @@ export class AutoStatusController {
 		this.overridden = new Set();
 		this.governed = new Set();
 		this.pending = new Map();
+		this.pendingClears = new Set();
 		this.hiddenChildren = new Set();
 		const { statusPropertyId, dependencyPropertyId } = settings;
 		if (!settings.enabled || !statusPropertyId) return;
@@ -128,6 +138,7 @@ export class AutoStatusController {
 		const overrideId: BasesPropertyId = `note.${settings.overrideName}`;
 		const byPath = new Map(entries.map((entry) => [entry.file.path, entry]));
 		const dependsOn = new Map<string, string[]>();
+		const unresolved = new Set<string>();
 		for (const entry of entries) {
 			if (valueText(entry.getValue(overrideId)).toLowerCase() === 'true') this.overridden.add(entry.file.path);
 			if (!dependencyPropertyId) continue;
@@ -135,6 +146,7 @@ export class AutoStatusController {
 			for (const text of parseLinkTexts(entry.getValue(dependencyPropertyId))) {
 				const target = app.metadataCache.getFirstLinkpathDest(text, entry.file.path);
 				if (target) targets.push(target.path);
+				else unresolved.add(entry.file.path);
 			}
 			if (targets.length > 0) dependsOn.set(entry.file.path, targets);
 		}
@@ -162,25 +174,39 @@ export class AutoStatusController {
 		});
 		this.governed = result.governed;
 		this.pending = result.changes;
+		if (settings.clearDependencies && settings.dependencyName) {
+			// A link that does not resolve may be a page that is not created yet: keep the property then.
+			this.pendingClears = new Set([...result.unblocked].filter((path) => !unresolved.has(path)));
+		}
 	}
 
-	/** Write the statuses `refresh` found out of date. Skipped while `hold` is set (a drop is settling). */
+	/**
+	 * Write the statuses `refresh` found out of date, and remove the dependency
+	 * link of notes that are no longer blocked, in one write per note. Skipped
+	 * while `hold` is set (a drop is settling).
+	 */
 	flush(app: App, entries: BasesEntry[], settings: AutoStatusSettings, hold: boolean): void {
-		const statusName = settings.statusName;
-		if (hold || !statusName || this.pending.size === 0) return;
+		const { statusName, dependencyName } = settings;
+		if (hold || !statusName || (this.pending.size === 0 && this.pendingClears.size === 0)) return;
 		const now = Date.now();
 		this.recent.forEach((write, path) => {
 			if (now - write.at > RECENT_WRITE_MS) this.recent.delete(path);
 		});
 		const byPath = new Map(entries.map((entry) => [entry.file.path, entry]));
-		this.pending.forEach((status, path) => {
+		const paths = new Set([...this.pending.keys(), ...this.pendingClears]);
+		paths.forEach((path) => {
 			const entry = byPath.get(path);
+			const status = this.pending.get(path);
+			const clear = this.pendingClears.has(path) && dependencyName !== null;
+			// The dependency link is its own marker: a note whose link is gone has nothing left to clear.
+			const marker = `${status ?? ''}\0${clear ? 'clear' : ''}`;
 			const recent = this.recent.get(path);
-			if (!entry || (recent && sameStatus(recent.status, status))) return;
-			this.recent.set(path, { status, at: now });
+			if (!entry || (recent && recent.status === marker)) return;
+			this.recent.set(path, { status: marker, at: now });
 			void app.fileManager
 				.processFrontMatter(entry.file, (frontmatter: Record<string, unknown>) => {
-					frontmatter[statusName] = status;
+					if (status !== undefined) frontmatter[statusName] = status;
+					if (clear && dependencyName) delete frontmatter[dependencyName];
 				})
 				.catch((error: unknown) => {
 					this.recent.delete(path);
@@ -188,6 +214,7 @@ export class AutoStatusController {
 				});
 		});
 		this.pending = new Map();
+		this.pendingClears = new Set();
 	}
 
 	/** Remove the override from the given notes so the automatic status applies again. */

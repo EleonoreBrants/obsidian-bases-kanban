@@ -3,13 +3,14 @@ import { Keymap, MarkdownRenderer, NullValue, StringValue, setIcon } from 'obsid
 import type { TFile } from 'obsidian';
 import { CSS_CLASSES, DATA_ATTRIBUTES } from '../constants.ts';
 import { findRuleColor, type ColorRule } from '../utils/colorRules.ts';
-import { isParentBadgeHidden, MAX_RENDERED_DEPTH, type SubpageInfo } from '../utils/subpages.ts';
+import { cardCollapseKey, MAX_RENDERED_DEPTH, type SubpageInfo } from '../utils/subpages.ts';
 
 export interface SubpageRenderCtx {
 	enabled: boolean;
 	info: Map<string, SubpageInfo>;
-	hiddenParentNames?: string[];
-	hostPath?: string | null;
+	/** Cards that have sub-pages get a button to fold them. */
+	collapsible?: boolean;
+	collapsed?: ReadonlySet<string>;
 }
 
 export interface AutoStatusRenderCtx {
@@ -39,6 +40,7 @@ export interface CardCallbacks {
 	onOpenInBackgroundTab: (file: TFile) => void;
 	onAddChild: (cardEl: HTMLElement, file: TFile) => void;
 	onResetOverride?: (file: TFile) => void;
+	onToggleSubpages?: (key: string) => void;
 }
 
 export function applyCardDepth(cardEl: HTMLElement, info: SubpageInfo | undefined): void {
@@ -70,16 +72,16 @@ export function computeCardFingerprint(entry: BasesEntry, ctx: CardRenderCtx): s
 		parts.push(val === null ? '' : val.toString());
 	}
 	parts.push(getCardBannerColor(entry, ctx) ?? '');
-	if (ctx.subpages.enabled) parts.push(visibleOrphanParent(entry.file.path, ctx) ?? '');
+	if (ctx.subpages.enabled) parts.push(collapseToggleState(entry.file.path, ctx));
 	if (isOverridden(entry, ctx)) parts.push('override');
 	return parts.join('\x00');
 }
 
-function visibleOrphanParent(path: string, ctx: CardRenderCtx): string | null {
-	const parent = ctx.subpages.info.get(path)?.orphanParentPath;
-	if (!parent) return null;
-	const { hiddenParentNames = [], hostPath = null } = ctx.subpages;
-	return isParentBadgeHidden(parent, hiddenParentNames, hostPath) ? null : parent;
+/** Sub-page count and fold state shown by the toggle of a card, empty when it has none. */
+function collapseToggleState(path: string, ctx: CardRenderCtx): string {
+	const count = ctx.subpages.collapsible ? (ctx.subpages.info.get(path)?.descendants ?? 0) : 0;
+	if (count === 0) return '';
+	return `${count}:${ctx.subpages.collapsed?.has(cardCollapseKey(path)) === true}`;
 }
 
 function isOverridden(entry: BasesEntry, ctx: CardRenderCtx): boolean {
@@ -138,6 +140,30 @@ export function renderCardCover(
 	return true;
 }
 
+function renderCollapseToggle(cardEl: HTMLElement, path: string, ctx: CardRenderCtx, cb: CardCallbacks): void {
+	const count = ctx.subpages.collapsible ? (ctx.subpages.info.get(path)?.descendants ?? 0) : 0;
+	if (count === 0 || !cb.onToggleSubpages) return;
+	const key = cardCollapseKey(path);
+	const collapsed = ctx.subpages.collapsed?.has(key) === true;
+	const toggle = cardEl.createDiv({ cls: CSS_CLASSES.CARD_COLLAPSE_TOGGLE });
+	toggle.setAttribute('role', 'button');
+	toggle.setAttribute('tabindex', '0');
+	toggle.setAttribute('aria-expanded', String(!collapsed));
+	toggle.setAttribute('aria-label', `${collapsed ? 'Show' : 'Hide'} ${count} sub-pages`);
+	setIcon(toggle.createSpan(), collapsed ? 'chevron-right' : 'chevron-down');
+	if (collapsed) toggle.createSpan({ cls: 'obk-card-collapse-count', text: String(count) });
+	const onToggle = (e: Event) => {
+		e.stopPropagation();
+		e.preventDefault();
+		cb.onToggleSubpages?.(key);
+	};
+	toggle.addEventListener('click', onToggle);
+	toggle.addEventListener('keydown', (e) => {
+		if (e.key === 'Enter' || e.key === ' ') onToggle(e);
+	});
+	toggle.addEventListener('auxclick', (e) => e.stopPropagation());
+}
+
 export function createCard(entry: BasesEntry, ctx: CardRenderCtx, cb: CardCallbacks): HTMLElement {
 	const cardEl = createDiv({ cls: CSS_CLASSES.CARD });
 	const filePath = entry.file.path;
@@ -164,16 +190,7 @@ export function createCard(entry: BasesEntry, ctx: CardRenderCtx, cb: CardCallba
 	if (ctx.subpages.enabled) {
 		const subpageInfo = ctx.subpages.info.get(filePath);
 		applyCardDepth(cardEl, subpageInfo);
-		const orphanParent = visibleOrphanParent(filePath, ctx);
-		if (orphanParent) {
-			const parentName = orphanParent.split('/').pop()?.replace(/\.md$/i, '') ?? orphanParent;
-			const pill = cardEl.createDiv({ cls: CSS_CLASSES.CARD_PARENT_PILL, text: `↳ ${parentName}` });
-			pill.setAttribute('title', `Parent: ${parentName}`);
-			pill.addEventListener('click', (e) => {
-				e.stopPropagation();
-				void ctx.app.workspace.openLinkText(orphanParent, '', Keymap.isModEvent(e));
-			});
-		}
+		renderCollapseToggle(cardEl, entry.file.path, ctx, cb);
 		const addBtn = cardEl.createDiv({ cls: CSS_CLASSES.CARD_ADD_CHILD });
 		addBtn.setAttribute('role', 'button');
 		addBtn.setAttribute('tabindex', '0');

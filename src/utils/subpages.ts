@@ -3,6 +3,17 @@ export interface SubpageInfo {
 	depth: number;
 	/** Parent note path when the parent exists but is not in the same cell. */
 	orphanParentPath: string | null;
+	/** Parent card in the same cell, or null for top-level cards and group members. */
+	parentInCell: string | null;
+	/** Number of cards nested under this one in the cell, at any depth. */
+	descendants: number;
+	/** Absent parent whose group header this card sits under, or null when it is not grouped. */
+	groupParentPath: string | null;
+}
+
+export interface ArrangeOptions {
+	/** Whether children of an absent parent are gathered under a group header. Defaults to never. */
+	groupParent?: (parentPath: string) => boolean;
 }
 
 export interface SubpageLayout {
@@ -65,9 +76,16 @@ export function parseLinkTexts(value: { toString(): string } | null | undefined)
 /**
  * Group cards of one cell under their parents. Siblings keep their relative
  * input order (manual or sorted), and a parent absent from `paths` leaves its
- * children as top-level cards. Cycles are broken at the first card seen.
+ * children as top-level cards, unless `groupParent` accepts it: its children
+ * are then gathered (in input order, at the first one's place) and indented one
+ * level, as members of a group named after the absent parent.
+ * Cycles are broken at the first card seen.
  */
-export function arrangeSubpages(paths: readonly string[], parentOf: ReadonlyMap<string, string>): SubpageLayout {
+export function arrangeSubpages(
+	paths: readonly string[],
+	parentOf: ReadonlyMap<string, string>,
+	options: ArrangeOptions = {},
+): SubpageLayout {
 	const inCell = new Set(paths);
 	const children = new Map<string, string[]>();
 	const roots: string[] = [];
@@ -82,25 +100,82 @@ export function arrangeSubpages(paths: readonly string[], parentOf: ReadonlyMap<
 		}
 	}
 
+	const groupOf = (root: string): string | null => {
+		const parent = parentOf.get(root);
+		return parent && parent !== root && options.groupParent?.(parent) ? parent : null;
+	};
+	const groups = new Map<string, string[]>();
+	for (const root of roots) {
+		const group = groupOf(root);
+		if (group) groups.set(group, [...(groups.get(group) ?? []), root]);
+	}
+
 	const order: string[] = [];
 	const info = new Map<string, SubpageInfo>();
-	const visit = (path: string, depth: number): void => {
-		if (info.has(path)) return;
-		info.set(path, { depth, orphanParentPath: null });
+	const visit = (path: string, depth: number, parentInCell: string | null, group: string | null): number => {
+		if (info.has(path)) return 0;
+		const entry: SubpageInfo = { depth, orphanParentPath: null, parentInCell, descendants: 0, groupParentPath: group };
+		info.set(path, entry);
 		order.push(path);
-		for (const child of children.get(path) ?? []) visit(child, depth + 1);
+		for (const child of children.get(path) ?? []) {
+			const before = order.length;
+			visit(child, depth + 1, path, group);
+			entry.descendants += order.length - before;
+		}
+		return 1;
 	};
 
+	const emitted = new Set<string>();
 	for (const root of roots) {
-		visit(root, 0);
+		const group = groupOf(root);
+		if (group) {
+			if (emitted.has(group)) continue;
+			emitted.add(group);
+			for (const member of groups.get(group) ?? []) visit(member, 1, null, group);
+			continue;
+		}
+		visit(root, 0, null, null);
 		const parent = parentOf.get(root);
 		if (parent && parent !== root) {
 			const entry = info.get(root);
 			if (entry) entry.orphanParentPath = parent;
 		}
 	}
-	for (const path of paths) visit(path, 0);
+	for (const path of paths) visit(path, 0, null, null);
 	return { order, info };
+}
+
+/** Collapse-state key of a card that has sub-pages. */
+export function cardCollapseKey(path: string): string {
+	return path;
+}
+
+/** Collapse-state key of the group of an absent parent in one column. */
+export function groupCollapseKey(column: string, parentPath: string): string {
+	return `group:${column}:${parentPath}`;
+}
+
+/** Cards of one cell hidden because they, or an ancestor, or their group, is collapsed. */
+export function hiddenSubpagePaths(
+	info: ReadonlyMap<string, SubpageInfo>,
+	collapsed: ReadonlySet<string>,
+	column: string,
+): Set<string> {
+	const hidden = new Set<string>();
+	if (collapsed.size === 0) return hidden;
+	info.forEach((entry, path) => {
+		if (entry.groupParentPath && collapsed.has(groupCollapseKey(column, entry.groupParentPath))) {
+			hidden.add(path);
+			return;
+		}
+		for (let ancestor = entry.parentInCell; ancestor; ancestor = info.get(ancestor)?.parentInCell ?? null) {
+			if (collapsed.has(cardCollapseKey(ancestor))) {
+				hidden.add(path);
+				return;
+			}
+		}
+	});
+	return hidden;
 }
 
 function noteName(pathOrName: string): string {

@@ -4,6 +4,8 @@ import type { BasesPropertyId } from 'obsidian';
 import { KanbanView } from '../src/kanbanView.ts';
 import {
 	arrangeSubpages,
+	groupCollapseKey,
+	hiddenSubpagePaths,
 	isParentBadgeHidden,
 	parseParentLinkText,
 	readHiddenParentNames,
@@ -100,16 +102,18 @@ function buildBoard(t: { mock: { method: (...args: any[]) => any } }) {
 }
 
 test('cards are grouped parent-first with depth, and orphans show their parent', (t) => {
-	const { view, cards } = buildBoard(t);
+	const { view, body, cards } = buildBoard(t);
 	assert.deepEqual(cards('Todo'), [
 		['E.md', null],
 		['A.md', null],
 		['B.md', '1'],
 		['C.md', '2'],
 	]);
-	assert.deepEqual(cards('Done'), [['D.md', null]]);
-	const pill = view.containerEl.querySelector('[data-entry-path="D.md"] .obk-card-parent-pill');
-	assert.equal(pill?.textContent, '↳ A');
+	assert.deepEqual(cards('Done'), [['D.md', '1']]);
+	const header = body('Done').querySelector('.obk-subpage-group');
+	assert.equal(header?.querySelector('.obk-subpage-group-name')?.textContent, '↳ A');
+	assert.equal(body('Done').firstElementChild, header);
+	assert.equal(body('Todo').querySelector('.obk-subpage-group'), null);
 	view.onClose();
 });
 
@@ -168,4 +172,44 @@ test('hidden parent names are read from lists and delimited text', () => {
 	assert.deepEqual(readHiddenParentNames(' a, b\nc '), ['a', 'b', 'c']);
 	assert.deepEqual(readHiddenParentNames(['x', ' ']), ['x']);
 	assert.deepEqual(readHiddenParentNames(undefined), []);
+});
+
+test('arrangeSubpages gathers children of an absent parent under one group, indented', () => {
+	const { order, info } = arrangeSubpages(['B', 'X', 'C', 'D'], parents({ B: 'P', C: 'P', D: 'C' }), {
+		groupParent: () => true,
+	});
+	assert.deepEqual(order, ['B', 'C', 'D', 'X']);
+	assert.deepEqual(
+		order.map((path) => [info.get(path)?.depth, info.get(path)?.groupParentPath ?? null]),
+		[
+			[1, 'P'],
+			[1, 'P'],
+			[2, 'P'],
+			[0, null],
+		],
+	);
+	assert.equal(info.get('C')?.descendants, 1);
+});
+
+test('hiddenSubpagePaths hides descendants of a collapsed card and members of a collapsed group', () => {
+	const { info } = arrangeSubpages(['A', 'B', 'C', 'G'], parents({ B: 'A', C: 'B', G: 'P' }), {
+		groupParent: () => true,
+	});
+	assert.deepEqual([...hiddenSubpagePaths(info, new Set(['A']), 'Todo')].sort(), ['B', 'C']);
+	assert.deepEqual([...hiddenSubpagePaths(info, new Set(['B']), 'Todo')], ['C']);
+	assert.deepEqual([...hiddenSubpagePaths(info, new Set([groupCollapseKey('Todo', 'P')]), 'Todo')], ['G']);
+	assert.deepEqual([...hiddenSubpagePaths(info, new Set([groupCollapseKey('Done', 'P')]), 'Todo')], []);
+});
+
+test('the fold button of a parent hides its sub-pages and is remembered', (t) => {
+	const { view, body } = buildBoard(t);
+	const toggle = body('Todo').querySelector<HTMLElement>('[data-entry-path="A.md"] .obk-card-collapse-toggle');
+	assert.ok(toggle, 'a parent has a fold button');
+	assert.equal(body('Todo').querySelector('[data-entry-path="E.md"] .obk-card-collapse-toggle'), null);
+	toggle.click();
+	const hidden = Array.from(body('Todo').querySelectorAll('.obk-card--subpage-hidden')).map((el) =>
+		el.getAttribute('data-entry-path'),
+	);
+	assert.deepEqual(hidden, ['B.md', 'C.md']);
+	view.onClose();
 });

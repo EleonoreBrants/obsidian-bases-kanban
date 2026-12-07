@@ -511,6 +511,76 @@
 	pointer-events: none;
 }
 
+.obk-card--subpage-hidden {
+	display: none;
+}
+
+/* Fold button of a card with sub-pages, left of the add button. */
+.obk-card-collapse-toggle {
+	position: absolute;
+	top: 6px;
+	right: 32px;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-width: 22px;
+	height: 22px;
+	justify-content: center;
+	padding: 0 4px;
+	border-radius: 4px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	cursor: pointer;
+}
+
+.obk-card-collapse-toggle:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.obk-card-collapse-toggle svg {
+	width: 14px;
+	height: 14px;
+}
+
+/* Header gathering the sub-pages of a parent that is not in the column: thinner and greyed, so it never reads as a card. */
+.obk-subpage-group {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin: 0 0 8px;
+	padding: 2px 6px;
+	border: 1px dashed var(--background-modifier-border);
+	border-radius: 6px;
+	background: transparent;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.obk-subpage-group-toggle {
+	display: flex;
+	align-items: center;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.obk-subpage-group-toggle:hover,
+.obk-subpage-group-name:hover {
+	color: var(--text-normal);
+}
+
+.obk-subpage-group-toggle svg {
+	width: 14px;
+	height: 14px;
+}
+
+.obk-subpage-group-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
 .obk-card-parent-pill {
 	display: inline-block;
 	max-width: 100%;

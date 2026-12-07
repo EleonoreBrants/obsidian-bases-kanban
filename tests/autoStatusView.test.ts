@@ -30,7 +30,12 @@ interface Spec {
 
 type Write = { path: string; fm: Record<string, unknown> };
 
-function buildBoard(t: { mock: { method: (...args: any[]) => any } }, specs: Spec[], autoStatus = true) {
+function buildBoard(
+	t: { mock: { method: (...args: any[]) => any } },
+	specs: Spec[],
+	autoStatus = true,
+	clearDependencies?: boolean,
+) {
 	const entries = specs.map((spec) => {
 		const entry = createMockBasesEntry(createMockTFile(`${spec.name}.md`), {
 			[status]: spec.status,
@@ -48,7 +53,12 @@ function buildBoard(t: { mock: { method: (...args: any[]) => any } }, specs: Spe
 	const notes = Object.fromEntries(specs.map((spec): [string, never[]] => [spec.name, []]));
 	const app = createMockApp({}, notes);
 	const writes: Write[] = [];
-	const initial = new Map(specs.map((spec) => [`${spec.name}.md`, spec.override ? { 'kanban-override': true } : {}]));
+	const initial = new Map(
+		specs.map((spec) => [
+			`${spec.name}.md`,
+			{ ...(spec.override ? { 'kanban-override': true } : {}), ...(spec.needs ? { needs: spec.needs } : {}) },
+		]),
+	);
 	t.mock.method(app.fileManager, 'processFrontMatter', async (file: { path: string }, fn: (fm: any) => void) => {
 		const fm: Record<string, unknown> = { ...(initial.get(file.path) ?? {}) };
 		fn(fm);
@@ -65,6 +75,7 @@ function buildBoard(t: { mock: { method: (...args: any[]) => any } }, specs: Spe
 					? needs
 					: null;
 	if (autoStatus) controller.config.set('autoStatus', true);
+	if (clearDependencies !== undefined) controller.config.set('clearDependencies', clearDependencies);
 	const view: any = new KanbanView(controller, createDivWithMethods());
 	setupKanbanViewWithApp(view, app);
 	triggerDataUpdate(view);
@@ -129,6 +140,44 @@ test('a waiting page returns to to do once the pages it waits for are done', (t)
 		{ name: 'R', status: 'Done' },
 	]);
 	assert.equal(statusOf(writes, 'P.md'), 'TODO');
+	assert.ok(!('needs' in writes[0].fm), 'the dependency link is removed with the status change');
+	assert.equal(writes.length, 1);
+	view.onClose();
+});
+
+test('the dependency link of a page that is not waiting is removed without moving it', (t) => {
+	const { view, writes } = buildBoard(t, [
+		{ name: 'P', status: 'In progress', needs: ['Q'] },
+		{ name: 'Q', status: 'Done' },
+	]);
+	assert.equal(writes.length, 1);
+	assert.equal(writes[0].fm.status, undefined);
+	assert.ok(!('needs' in writes[0].fm));
+	view.onClose();
+});
+
+test('the dependency link stays while one of the pages is not done', (t) => {
+	const { view, writes } = buildBoard(t, [
+		{ name: 'P', status: 'Waiting', needs: ['Q', 'R'] },
+		{ name: 'Q', status: 'Done' },
+		{ name: 'R', status: 'TODO' },
+	]);
+	assert.equal(writes.length, 0);
+	view.onClose();
+});
+
+test('the dependency link is kept when clearing is switched off', (t) => {
+	const { view, writes } = buildBoard(
+		t,
+		[
+			{ name: 'P', status: 'Waiting', needs: ['Q'] },
+			{ name: 'Q', status: 'Done' },
+		],
+		true,
+		false,
+	);
+	assert.equal(statusOf(writes, 'P.md'), 'TODO');
+	assert.deepEqual(writes[0].fm.needs, ['Q']);
 	view.onClose();
 });
 

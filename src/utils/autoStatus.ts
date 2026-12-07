@@ -21,6 +21,8 @@ export interface AutoStatusResult {
 	changes: Map<string, string>;
 	/** Notes an automatic rule applies to: they have sub-pages or wait for a page. */
 	governed: Set<string>;
+	/** Notes whose dependencies are all done: their dependency link has served its purpose. */
+	unblocked: Set<string>;
 }
 
 /**
@@ -28,7 +30,8 @@ export interface AutoStatusResult {
  *
  * A note waiting on a page that is not done is waiting, whatever its children
  * say. Otherwise a note with sub-pages takes the status derived from them. A
- * waiting note whose pages are all done goes back to the to-do status.
+ * waiting note whose pages are all done goes back to the to-do status, and
+ * is reported as unblocked, like any note whose pages are all done.
  * Overridden notes keep their status, and count with it for their own parent.
  * Children hidden by the view's filters still count for their parent.
  * Cycles are broken where they close, so they can never block a note forever.
@@ -80,10 +83,13 @@ export function computeAutoStatuses(input: AutoStatusInput): AutoStatusResult {
 
 	const changes = new Map<string, string>();
 	const governed = new Set<string>();
+	const unblocked = new Set<string>();
 	for (const path of paths) {
+		const awaited = (dependsOn.get(path) ?? []).filter((target) => target !== path);
+		if (awaited.length > 0 && awaited.every((target) => sameStatus(effective(target), terms.done))) unblocked.add(path);
 		if (children.has(path) || (dependsOn.get(path) ?? []).some((target) => target !== path)) governed.add(path);
 		const status = effective(path);
 		if (!sameStatus(status, getStatus(path))) changes.set(path, status);
 	}
-	return { changes, governed };
+	return { changes, governed, unblocked };
 }

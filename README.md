@@ -125,8 +125,12 @@ to turn the feature off.
 
 - A child sits directly under its parent, indented (**Sub-page indent (px)** or the
   `--obk-subpage-indent` CSS variable), up to four levels deep. Nesting only applies
-  between cards in the same column and swimlane; a child whose parent is elsewhere stays
-  a normal card with a **↳ Parent** pill that opens the parent.
+  between cards in the same column and swimlane. Children whose parent is elsewhere are
+  gathered, indented, under a thin greyed **↳ Parent** header (not a card, it cannot be
+  dragged) that opens the parent.
+- A card with sub-pages has a fold button: select it to hide or show them, and the count
+  of hidden sub-pages is shown while folded. A group header folds its children the same
+  way. The state is saved in the view. Turn it off with **Fold sub-pages under their parent**.
 - Siblings keep their manual order or follow the Base sort.
 - Dragging a parent moves only that card; its children stay where they are, so a parent
   and its children can sit in different columns. A child dragged inside its column
@@ -156,7 +160,11 @@ takes its status from its direct children, evaluated from the deepest level upwa
 **Dependencies.** Select a link property in **Dependency property**, holding one or
 several links such as `[[Other page]]`. The card is set to waiting while any linked
 page is not done, and goes back to the to-do status once every linked page is done.
-Links that do not resolve to a note are ignored. A card that is both blocked and a
+Once every linked page is done, the dependency property is removed from the note, so
+the page can then be moved freely (a page that was not waiting keeps its status and
+loses the property too). Turn this off with **Clear dependency link when unblocked**; the
+property is kept when one of its links does not resolve to a note. Links that do not
+resolve to a note are ignored. A card that is both blocked and a
 parent stays waiting until it is unblocked, then follows its children again.
 
 **Manual override.** Dragging a card that has sub-pages or waits for a page to another
