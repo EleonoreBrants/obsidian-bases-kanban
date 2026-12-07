@@ -127,7 +127,8 @@ to turn the feature off.
   `--obk-subpage-indent` CSS variable), up to four levels deep. Nesting only applies
   between cards in the same column and swimlane. Children whose parent is elsewhere are
   gathered, indented, under a thin greyed **↳ Parent** header (not a card, it cannot be
-  dragged) that opens the parent.
+  dragged) that opens the parent. When that parent is itself a child of another header in
+  the column, its header is nested under that one.
 - A card with sub-pages has a fold button: select it to hide or show them, and the count
   of hidden sub-pages is shown while folded. A group header folds its children the same
   way. The state is saved in the view. Turn it off with **Fold sub-pages under their parent**.

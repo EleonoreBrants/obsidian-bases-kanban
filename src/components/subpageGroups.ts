@@ -1,7 +1,7 @@
 import { Keymap, setIcon } from 'obsidian';
 import type { App } from 'obsidian';
 import { CSS_CLASSES, DATA_ATTRIBUTES } from '../constants.ts';
-import { groupCollapseKey, hiddenSubpagePaths, type SubpageInfo } from '../utils/subpages.ts';
+import { groupCollapseKey, hiddenSubpagePaths, MAX_RENDERED_DEPTH, type SubpageInfo } from '../utils/subpages.ts';
 
 export interface SubpageDecorationCtx {
 	app: App;
@@ -17,11 +17,18 @@ function cardsOf(bodyEl: HTMLElement): HTMLElement[] {
 	);
 }
 
-function renderGroupHeader(parentPath: string, count: number, column: string, ctx: SubpageDecorationCtx): HTMLElement {
+function renderGroupHeader(
+	parentPath: string,
+	level: number,
+	count: number,
+	column: string,
+	ctx: SubpageDecorationCtx,
+): HTMLElement {
 	const key = groupCollapseKey(column, parentPath);
 	const collapsed = ctx.collapsed.has(key);
 	const name = parentPath.split('/').pop()?.replace(/\.md$/i, '') ?? parentPath;
 	const header = createDiv({ cls: CSS_CLASSES.SUBPAGE_GROUP });
+	if (level > 0) header.style.setProperty('--obk-depth', String(Math.min(level, MAX_RENDERED_DEPTH)));
 	if (ctx.collapsible) {
 		const toggle = header.createDiv({ cls: CSS_CLASSES.SUBPAGE_GROUP_TOGGLE });
 		toggle.setAttribute('role', 'button');
@@ -72,14 +79,16 @@ export function syncSubpageDecorations(bodyEl: HTMLElement, ctx: SubpageDecorati
 	const hidden = ctx.collapsible ? hiddenSubpagePaths(local, ctx.collapsed, column) : new Set<string>();
 	const counts = new Map<string, number>();
 	for (const entry of local.values()) {
-		if (entry.groupParentPath) counts.set(entry.groupParentPath, (counts.get(entry.groupParentPath) ?? 0) + 1);
+		if (!entry.groupParentPath) continue;
+		for (const group of [...entry.outerGroups, entry.groupParentPath]) counts.set(group, (counts.get(group) ?? 0) + 1);
 	}
 	let previous: string | null = null;
 	for (const card of cards) {
 		card.classList.toggle(CSS_CLASSES.CARD_SUBPAGE_HIDDEN, hidden.has(pathOf(card)));
 		const group = local.get(pathOf(card))?.groupParentPath ?? null;
 		if (group && group !== previous) {
-			bodyEl.insertBefore(renderGroupHeader(group, counts.get(group) ?? 0, column, ctx), card);
+			const level = local.get(pathOf(card))?.outerGroups.length ?? 0;
+			bodyEl.insertBefore(renderGroupHeader(group, level, counts.get(group) ?? 0, column, ctx), card);
 		}
 		previous = group;
 	}

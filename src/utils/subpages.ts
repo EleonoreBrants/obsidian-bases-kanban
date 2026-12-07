@@ -9,6 +9,8 @@ export interface SubpageInfo {
 	descendants: number;
 	/** Absent parent whose group header this card sits under, or null when it is not grouped. */
 	groupParentPath: string | null;
+	/** Absent parents of the groups this card's group is nested in, outermost first. */
+	outerGroups: string[];
 }
 
 export interface ArrangeOptions {
@@ -110,28 +112,60 @@ export function arrangeSubpages(
 		if (group) groups.set(group, [...(groups.get(group) ?? []), root]);
 	}
 
+	// A group whose absent parent is itself a child of another group nests under it.
+	const outerGroupOf = (group: string): string | null => {
+		const outer = parentOf.get(group);
+		if (!outer || !groups.has(outer)) return null;
+		for (let step: string | undefined = outer, seen = 0; step; step = parentOf.get(step), seen++) {
+			if (step === group || seen > groups.size) return null;
+		}
+		return outer;
+	};
+	const innerGroups = new Map<string, string[]>();
+	groups.forEach((_members, group) => {
+		const outer = outerGroupOf(group);
+		if (outer) innerGroups.set(outer, [...(innerGroups.get(outer) ?? []), group]);
+	});
+
 	const order: string[] = [];
 	const info = new Map<string, SubpageInfo>();
-	const visit = (path: string, depth: number, parentInCell: string | null, group: string | null): number => {
+	const visit = (
+		path: string,
+		depth: number,
+		parentInCell: string | null,
+		group: string | null,
+		outerGroups: string[] = [],
+	): number => {
 		if (info.has(path)) return 0;
-		const entry: SubpageInfo = { depth, orphanParentPath: null, parentInCell, descendants: 0, groupParentPath: group };
+		const entry: SubpageInfo = {
+			depth,
+			orphanParentPath: null,
+			parentInCell,
+			descendants: 0,
+			groupParentPath: group,
+			outerGroups,
+		};
 		info.set(path, entry);
 		order.push(path);
 		for (const child of children.get(path) ?? []) {
 			const before = order.length;
-			visit(child, depth + 1, path, group);
+			visit(child, depth + 1, path, group, outerGroups);
 			entry.descendants += order.length - before;
 		}
 		return 1;
 	};
 
 	const emitted = new Set<string>();
+	const emitGroup = (group: string, outerGroups: string[]): void => {
+		if (emitted.has(group)) return;
+		emitted.add(group);
+		for (const member of groups.get(group) ?? []) visit(member, outerGroups.length + 1, null, group, outerGroups);
+		for (const inner of innerGroups.get(group) ?? []) emitGroup(inner, [...outerGroups, group]);
+	};
 	for (const root of roots) {
 		const group = groupOf(root);
 		if (group) {
-			if (emitted.has(group)) continue;
-			emitted.add(group);
-			for (const member of groups.get(group) ?? []) visit(member, 1, null, group);
+			if (!outerGroupOf(group)) emitGroup(group, []);
 			continue;
 		}
 		visit(root, 0, null, null);
@@ -164,7 +198,8 @@ export function hiddenSubpagePaths(
 	const hidden = new Set<string>();
 	if (collapsed.size === 0) return hidden;
 	info.forEach((entry, path) => {
-		if (entry.groupParentPath && collapsed.has(groupCollapseKey(column, entry.groupParentPath))) {
+		const groups = entry.groupParentPath ? [...entry.outerGroups, entry.groupParentPath] : [];
+		if (groups.some((group) => collapsed.has(groupCollapseKey(column, group)))) {
 			hidden.add(path);
 			return;
 		}

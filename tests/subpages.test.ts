@@ -213,3 +213,29 @@ test('the fold button of a parent hides its sub-pages and is remembered', (t) =>
 	assert.deepEqual(hidden, ['B.md', 'C.md']);
 	view.onClose();
 });
+
+test('a group whose absent parent is a child of another group nests under it', () => {
+	// B sits under absent M, M is a child of absent P, and C sits directly under P.
+	const { order, info } = arrangeSubpages(['B', 'C'], parents({ B: 'M', M: 'P', C: 'P' }), { groupParent: () => true });
+	assert.deepEqual(order, ['C', 'B']);
+	assert.deepEqual(
+		order.map((path) => [info.get(path)?.depth, info.get(path)?.groupParentPath, info.get(path)?.outerGroups]),
+		[
+			[1, 'P', []],
+			[2, 'M', ['P']],
+		],
+	);
+	assert.deepEqual([...hiddenSubpagePaths(info, new Set([groupCollapseKey('Todo', 'P')]), 'Todo')].sort(), ['B', 'C']);
+	assert.deepEqual([...hiddenSubpagePaths(info, new Set([groupCollapseKey('Todo', 'M')]), 'Todo')], ['B']);
+});
+
+test("groups that are each other's parent stay at the top level", () => {
+	const { order, info } = arrangeSubpages(['B', 'C'], parents({ B: 'M', M: 'P', C: 'P', P: 'M' }), {
+		groupParent: () => true,
+	});
+	assert.deepEqual([...order].sort(), ['B', 'C']);
+	assert.deepEqual(
+		order.map((path) => info.get(path)?.outerGroups.length),
+		[0, 0],
+	);
+});

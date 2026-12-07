@@ -548,7 +548,7 @@
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	margin: 0 0 8px;
+	margin: 0 0 8px calc(var(--obk-depth, 0) * var(--obk-subpage-indent, 16px));
 	padding: 2px 6px;
 	border: 1px dashed var(--background-modifier-border);
 	border-radius: 6px;
