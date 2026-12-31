@@ -147,21 +147,22 @@ to turn the feature off.
 
 Turn on **Automatic status** to let the plugin write the status of some cards for you.
 The status is the view's **Group by** property and must be a note property. Set the
-four terms in **To do status**, **In progress status**, **Waiting status** and
-**Done status** to match your column names; comparisons ignore case.
+five terms in **To do status**, **In progress status**, **Waiting status** and
+**Done status** and **Discarded status** to match your column names; comparisons ignore case.
 
 **Parents follow their sub-pages.** A card with sub-pages (see [Sub-pages](#sub-pages))
 takes its status from its direct children, evaluated from the deepest level upward:
 
 1. All children to do → to do.
-2. All children done → done.
-3. Only waiting or done children, at least one waiting → waiting.
-4. Anything else, including an unknown or empty status → in progress.
+2. All children discarded → discarded.
+3. All children done or discarded, at least one done → done.
+4. Only waiting, done or discarded children, at least one waiting → waiting.
+5. Anything else, including an unknown or empty status → in progress.
 
 **Dependencies.** Select a link property in **Dependency property**, holding one or
 several links such as `[[Other page]]`. The card is set to waiting while any linked
-page is not done, and goes back to the to-do status once every linked page is done.
-Once every linked page is done, the dependency property is removed from the note, so
+page is neither done nor discarded, and goes back to the to-do status once every linked
+page is one or the other. Once that happens, the dependency property is removed from the note, so
 the page can then be moved freely (a page that was not waiting keeps its status and
 loses the property too). Turn this off with **Clear dependency link when unblocked**; the
 property is kept when one of its links does not resolve to a note. Links that do not

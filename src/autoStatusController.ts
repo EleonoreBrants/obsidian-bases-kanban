@@ -22,7 +22,7 @@ export interface AutoStatusSettings {
 	dependencyPropertyId: BasesPropertyId | null;
 	/** Frontmatter key of the dependency property. */
 	dependencyName: string | null;
-	/** Remove the dependency link from a note once everything it waited for is done. */
+	/** Remove the dependency link from a note once everything it waited for is done or discarded. */
 	clearDependencies: boolean;
 	/** Frontmatter key set on a note whose automatic status was overridden by hand. */
 	overrideName: string;
@@ -37,7 +37,7 @@ export const DISABLED_AUTO_STATUS: AutoStatusSettings = {
 	dependencyName: null,
 	clearDependencies: true,
 	overrideName: DEFAULT_OVERRIDE_PROPERTY,
-	terms: { todo: 'TODO', inProgress: 'In progress', waiting: 'Waiting', done: 'Done' },
+	terms: { todo: 'TODO', inProgress: 'In progress', waiting: 'Waiting', done: 'Done', discarded: 'Discarded' },
 };
 
 function notePropertyName(id: BasesPropertyId | null): string | null {

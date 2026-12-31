@@ -1,4 +1,4 @@
-import { computeParentStatus, sameStatus, type StatusTerms } from './parentStatus.ts';
+import { computeParentStatus, isClosedStatus, sameStatus, type StatusTerms } from './parentStatus.ts';
 
 export interface AutoStatusInput {
 	/** Notes shown in the view; only these can be rewritten. */
@@ -21,17 +21,17 @@ export interface AutoStatusResult {
 	changes: Map<string, string>;
 	/** Notes an automatic rule applies to: they have sub-pages or wait for a page. */
 	governed: Set<string>;
-	/** Notes whose dependencies are all done: their dependency link has served its purpose. */
+	/** Notes whose dependencies are all done or discarded: their dependency link has served its purpose. */
 	unblocked: Set<string>;
 }
 
 /**
  * Resolve the automatic status of every note, bottom-up.
  *
- * A note waiting on a page that is not done is waiting, whatever its children
+ * A note waiting on a page that is neither done nor discarded is waiting, whatever its children
  * say. Otherwise a note with sub-pages takes the status derived from them. A
- * waiting note whose pages are all done goes back to the to-do status, and
- * is reported as unblocked, like any note whose pages are all done.
+ * waiting note whose pages are all done or discarded goes back to the to-do status, and
+ * is reported as unblocked, like any note whose pages are all done or discarded.
  * Overridden notes keep their status, and count with it for their own parent.
  * Children hidden by the view's filters still count for their parent.
  * Cycles are broken where they close, so they can never block a note forever.
@@ -60,7 +60,7 @@ export function computeAutoStatuses(input: AutoStatusInput): AutoStatusResult {
 		if (!inView.has(path) || overridden.has(path)) return current;
 
 		const awaited = (dependsOn.get(path) ?? []).filter((target) => target !== path);
-		const blocked = awaited.some((target) => !visiting.has(target) && !sameStatus(effective(target), terms.done));
+		const blocked = awaited.some((target) => !visiting.has(target) && !isClosedStatus(effective(target), terms));
 		if (blocked) return terms.waiting;
 
 		const kids = children.get(path);
@@ -86,7 +86,7 @@ export function computeAutoStatuses(input: AutoStatusInput): AutoStatusResult {
 	const unblocked = new Set<string>();
 	for (const path of paths) {
 		const awaited = (dependsOn.get(path) ?? []).filter((target) => target !== path);
-		if (awaited.length > 0 && awaited.every((target) => sameStatus(effective(target), terms.done))) unblocked.add(path);
+		if (awaited.length > 0 && awaited.every((target) => isClosedStatus(effective(target), terms))) unblocked.add(path);
 		if (children.has(path) || (dependsOn.get(path) ?? []).some((target) => target !== path)) governed.add(path);
 		const status = effective(path);
 		if (!sameStatus(status, getStatus(path))) changes.set(path, status);

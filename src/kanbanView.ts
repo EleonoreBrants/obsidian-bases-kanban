@@ -2329,6 +2329,12 @@ export class KanbanView extends BasesView {
 				default: DEFAULT_STATUS_TERMS.done,
 			},
 			{
+				displayName: 'Discarded status',
+				type: 'text',
+				key: 'statusDiscarded',
+				default: DEFAULT_STATUS_TERMS.discarded,
+			},
+			{
 				displayName: 'Color rules',
 				type: 'multitext',
 				key: 'colorRules',

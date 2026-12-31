@@ -40,6 +40,20 @@ test('computeParentStatus gives done when all children are done', () => {
 	assert.equal(computeParentStatus(['Done', 'Done'], terms), terms.done);
 });
 
+test('computeParentStatus gives discarded when all children are discarded', () => {
+	assert.equal(computeParentStatus(['Discarded', ' discarded '], terms), terms.discarded);
+});
+
+test('computeParentStatus gives done for a mix of done and discarded', () => {
+	assert.equal(computeParentStatus(['Done', 'Discarded', 'Discarded'], terms), terms.done);
+});
+
+test('computeParentStatus counts discarded children as handled among unfinished ones', () => {
+	assert.equal(computeParentStatus(['TODO', 'Discarded'], terms), terms.inProgress);
+	assert.equal(computeParentStatus(['In progress', 'Discarded'], terms), terms.inProgress);
+	assert.equal(computeParentStatus(['Waiting', 'Discarded'], terms), terms.waiting);
+});
+
 test('computeParentStatus gives waiting for a mix of waiting and done', () => {
 	assert.equal(computeParentStatus(['Waiting', 'Done'], terms), terms.waiting);
 });
@@ -85,6 +99,7 @@ test('readStatusTerms uses custom values, trimmed', () => {
 		statusInProgress: 'Doing',
 		statusWaiting: '  On hold',
 		statusDone: 'Finished ',
+		statusDiscarded: ' Dropped',
 	};
 	assert.deepEqual(
 		readStatusTerms((key) => custom[key]),
@@ -93,6 +108,7 @@ test('readStatusTerms uses custom values, trimmed', () => {
 			inProgress: 'Doing',
 			waiting: 'On hold',
 			done: 'Finished',
+			discarded: 'Dropped',
 		},
 	);
 });
@@ -161,6 +177,16 @@ test('a waiting note goes back to to do once its page is done', () => {
 		statuses: { P: 'Waiting', Q: 'Done' },
 	});
 	assert.equal(result.changes.get('P'), 'TODO');
+});
+
+test('a discarded page unblocks the notes waiting for it', () => {
+	const result = run({
+		paths: ['P', 'Q1', 'Q2'],
+		deps: { P: ['Q1', 'Q2'] },
+		statuses: { P: 'Waiting', Q1: 'Done', Q2: 'Discarded' },
+	});
+	assert.equal(result.changes.get('P'), 'TODO');
+	assert.equal(result.unblocked.has('P'), true);
 });
 
 test('a note in progress is left alone once its page is done', () => {
